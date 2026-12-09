@@ -290,7 +290,7 @@ def cmd_post(
         sidecar,
         caption_field=caption_field,
         extra_text=text,
-        char_limit=None,  # Tumblr has no practical character limit
+        include_hashtags=False,
     )
 
     # Process hashtags for Tumblr (bare tags, comma-separated)

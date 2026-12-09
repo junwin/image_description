@@ -1,7 +1,9 @@
 import json
+import sys
 
 import pytest
 
+from image_description.cli import image_cli
 from image_description.image import describe
 
 
@@ -73,3 +75,33 @@ def test_process_image_rejects_image_outside_root_before_model_call(tmp_path, mo
 
     assert model_called is False
     assert not (tmp_path / "outside.json").exists()
+
+
+def test_describe_cli_reports_created_skipped_and_updated_sidecars(tmp_path, monkeypatch, capsys):
+    _stub_generation(monkeypatch)
+    folder = tmp_path / "new photos"
+    folder.mkdir()
+    image = folder / "product.jpg"
+    image.write_bytes(b"image")
+    existing_image = folder / "existing.png"
+    existing_image.write_bytes(b"image")
+    existing_sidecar = existing_image.with_suffix(".json")
+    existing_sidecar.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(sys, "argv", ["image", "describe", "new photos", "--image-root", str(tmp_path)])
+    image_cli.main()
+
+    sidecar = image.with_suffix(".json")
+    output = capsys.readouterr().out
+    assert f"Created sidecar: {sidecar} (image: {image})" in output
+    assert f"Skipping {existing_image}: sidecar {existing_sidecar} already exists" in output
+    assert "Images described: 1 | Sidecars created: 1 | Sidecars updated: 0 | Images skipped: 1" in output
+    assert sidecar.is_file()
+    assert existing_sidecar.read_text(encoding="utf-8") == "{}"
+
+    monkeypatch.setattr(sys, "argv", ["image", "describe", str(image), "--overwrite"])
+    image_cli.main()
+
+    output = capsys.readouterr().out
+    assert f"Updated sidecar: {sidecar} (image: {image})" in output
+    assert "Images described: 1 | Sidecars created: 0 | Sidecars updated: 1 | Images skipped: 0" in output

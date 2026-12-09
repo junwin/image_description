@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from collections import Counter
 
 from ..image.describe import embed_metadata, process_directory, process_image
 from ..image.iptc import get_exif_date
@@ -119,34 +120,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "describe":
-        # If image_root is set, validate and resolve the provided path early.
-        if args.image_root:
-            # resolve_image_and_relative will print errors to stderr and exit non-zero on invalid inputs.
-            abs_path, _rel = resolve_image_and_relative(args.image_root, args.path)
-
-            if os.path.isdir(abs_path):
-                # Identity fields are written atomically by the generator. Any
-                # processing error stops the directory run immediately.
-                process_directory(abs_path, preset=args.preset, overwrite=args.overwrite,
-                                  image_root=args.image_root, max_side=args.max_side,
-                                  model=args.model, provider=args.provider,
-                                  credential_path=args.credential_path)
-            else:
-                process_image(abs_path, preset=args.preset, overwrite=args.overwrite,
-                              image_root=args.image_root, max_side=args.max_side,
-                              model=args.model, provider=args.provider,
-                              credential_path=args.credential_path)
-
-        else:
-            # No image_root: preserve existing behavior
-            if os.path.isdir(args.path):
-                process_directory(args.path, preset=args.preset, overwrite=args.overwrite,
-                                  max_side=args.max_side, model=args.model,
-                                  provider=args.provider, credential_path=args.credential_path)
-            else:
-                process_image(args.path, preset=args.preset, overwrite=args.overwrite,
-                              max_side=args.max_side, model=args.model,
-                              provider=args.provider, credential_path=args.credential_path)
+        _describe(args)
 
     elif args.command == "embed":
         embed_metadata(args.directory)
@@ -156,6 +130,31 @@ def main() -> None:
 
     elif args.command == "list-ready":
         _list_ready(args)
+
+
+def _describe(args: argparse.Namespace) -> None:
+    image_root = args.image_root or None
+    path, _ = resolve_image_and_relative(image_root, args.path)
+    options = {
+        "preset": args.preset,
+        "overwrite": args.overwrite,
+        "image_root": image_root,
+        "max_side": args.max_side,
+        "model": args.model,
+        "provider": args.provider,
+        "credential_path": args.credential_path,
+    }
+    if os.path.isdir(path):
+        counts = process_directory(path, **options)
+    else:
+        counts = Counter([process_image(path, **options)])
+
+    described = counts["created"] + counts["updated"]
+    print(
+        f"Describe complete. Images described: {described} | "
+        f"Sidecars created: {counts['created']} | Sidecars updated: {counts['updated']} | "
+        f"Images skipped: {counts['skipped']}"
+    )
 
 
 def _backfill_dates(args) -> None:
