@@ -251,6 +251,7 @@ python -m src.image_description.cli.image_cli embed DIRECTORY
 ```
 
 - `PATH` can be a single image file or a directory of images.
+- `describe` prints the image and JSON sidecar paths for each successful write, gives a reason for each skipped image, and ends with counts for images described, sidecars created or updated, and images skipped.
 - `DIRECTORY` must be a directory containing images and their JSON sidecars.
 - `PRESET` selects which prompt preset to use (see below).
 
