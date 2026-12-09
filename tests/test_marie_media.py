@@ -73,8 +73,9 @@ def test_reel_720p_mixed_input_sizes_and_two_seconds_per_photo(tmp_path):
                                        duration, 0.4, 30, "zoom")
     graph = cmd[cmd.index("-filter_complex") + 1]
     assert graph.count("xfade=transition=fade") == 4
-    assert graph.count("pad=720:1280") == 5
+    assert graph.count("pad=1440:2560:") == 5
     assert graph.count("zoompan=") == 5
+    assert graph.count("s=1440x2560:fps=30,scale=720:1280:flags=lanczos") == 5
     assert cmd[cmd.index("-t") + 1] == str(duration)
     assert "libx264" in cmd
 
