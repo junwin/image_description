@@ -117,8 +117,13 @@ def test_six_photos_five_seconds_each_with_zoom_out_and_expected_count(tmp_path,
     for idx in range(6):
         Image.new("RGB", (54, 96)).save(source / f"{idx + 1:03d}.jpg")
     captured = []
-    monkeypatch.setattr(marie_video_cli.shutil, "which", lambda binary: "/usr/bin/ffmpeg")
-    monkeypatch.setattr(marie_video_cli.subprocess, "run", lambda command, check: captured.append(command))
+    monkeypatch.setattr(marie_video_cli.shutil, "which", lambda binary: f"/usr/bin/{binary}")
+    def fake_run(command, **kwargs):
+        if command[0] == "ffprobe":
+            return type("Result", (), {"stdout": "30.0\n"})()
+        captured.append(command)
+        Path(command[-1]).write_bytes(b"complete-mp4")
+    monkeypatch.setattr(marie_video_cli.subprocess, "run", fake_run)
     output = tmp_path / "finished.mp4"
     marie_video_cli.main([
         str(source), "--output", str(output),
@@ -126,6 +131,7 @@ def test_six_photos_five_seconds_each_with_zoom_out_and_expected_count(tmp_path,
         "--expected-images", "6", "--movement", "zoom-out"
     ])
     assert len(captured) == 1
+    assert output.read_bytes() == b"complete-mp4"
     cmd = captured[0]
     assert cmd[cmd.index("-t") + 1] == "30.0"
     graph = cmd[cmd.index("-filter_complex") + 1]
@@ -140,3 +146,25 @@ def test_six_photos_five_seconds_each_with_zoom_out_and_expected_count(tmp_path,
             "--seconds-per-image", "5", "--expected-images", "6"
         ])
     assert len(captured) == 1  # incomplete input must never invoke FFmpeg
+
+
+def test_reel_rejects_short_render_without_replacing_completed_video(tmp_path, monkeypatch):
+    import pytest
+    source = tmp_path / "images"
+    source.mkdir()
+    Image.new("RGB", (72, 128)).save(source / "one.jpg")
+    output = tmp_path / "finished.mp4"
+    output.write_bytes(b"last-good-video")
+    monkeypatch.setattr(marie_video_cli.shutil, "which", lambda binary: f"/usr/bin/{binary}")
+    def fake_run(command, **kwargs):
+        if command[0] == "ffprobe":
+            return type("Result", (), {"stdout": "2.0"})()
+        Path(command[-1]).write_bytes(b"partial-video")
+    monkeypatch.setattr(marie_video_cli.subprocess, "run", fake_run)
+    with pytest.raises(ValueError, match="Invalid Reel duration"):
+        marie_video_cli.main([
+            str(source), "--output", str(output),
+            "--seconds-per-image", "5", "--expected-images", "1",
+        ])
+    assert output.read_bytes() == b"last-good-video"
+    assert not list(tmp_path.glob("*.rendering.mp4"))
