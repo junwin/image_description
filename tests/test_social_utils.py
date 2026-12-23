@@ -97,6 +97,18 @@ class TestBuildSocialText:
         result = build_social_text(sidecar, extra_text="Check this out!")
         assert "Check this out!" in result
 
+    def test_excludes_sidecar_hashtags_when_platform_sends_separate_tags(self):
+        sidecar = {
+            "title": "Photo",
+            "social_caption": "Taken in the #rain",
+            "hashtags": "#street #wells",
+        }
+        result = build_social_text(
+            sidecar, caption_field="social_caption", extra_text="From the archive",
+            include_hashtags=False,
+        )
+        assert result == "Photo\n\nTaken in the #rain\n\nFrom the archive"
+
     def test_char_limit_truncates(self):
         sidecar = {
             "title": "A" * 50,

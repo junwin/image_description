@@ -1,5 +1,6 @@
 import os
-from typing import List, Optional
+from collections import Counter
+from typing import List, Literal, Optional
 
 from ..paths import is_image_file, iter_images, sidecar_path_for_image
 from ..sidecar import Sidecar
@@ -8,6 +9,7 @@ from .openai_client import generate_openai_description_and_keywords
 
 
 MAX_FILE_SIZE_MB = 20
+DescribeStatus = Literal["created", "updated", "skipped"]
 
 
 def file_size_mb(path: str) -> float:
@@ -73,11 +75,12 @@ def process_image(
     credential_path: Optional[str] = None,
     image_root: Optional[str] = None,
     suggest_filename: bool = False,
-) -> None:
+) -> DescribeStatus:
     """Process a single image and write a JSON sidecar.
 
     If a sidecar already exists and overwrite is False, the image will be skipped
     early (before any model calls) to avoid unnecessary network usage.
+    Returns the outcome after saving the sidecar or deciding to skip the image.
 
     Args:
         image_path: Path to the image file.
@@ -95,19 +98,20 @@ def process_image(
     """
     if not is_image_file(image_path):
         print(f"Skipping non-image file: {image_path}")
-        return
+        return "skipped"
 
     size_mb = file_size_mb(image_path)
     if size_mb > MAX_FILE_SIZE_MB:
         print(
             f"Skipping {image_path}: file size {size_mb:.2f} MB exceeds limit of {MAX_FILE_SIZE_MB} MB"
         )
-        return
+        return "skipped"
 
     json_file_path = sidecar_path_for_image(image_path)
-    if os.path.exists(json_file_path) and not overwrite:
+    sidecar_exists = os.path.exists(json_file_path)
+    if sidecar_exists and not overwrite:
         print(f"Skipping {image_path}: sidecar {json_file_path} already exists")
-        return
+        return "skipped"
 
     # Image identity is essential sidecar data. Calculate it before constructing
     # and saving the sidecar so an incomplete sidecar is never written.
@@ -174,7 +178,9 @@ def process_image(
     if suggest_filename:
         sidecar.extra["suggested_filename"] = suggested_name
     sidecar.save(json_file_path, image_root=image_root)
-    print(f"Wrote metadata to {json_file_path}")
+    status = "updated" if sidecar_exists else "created"
+    print(f"{status.capitalize()} sidecar: {json_file_path} (image: {image_path})")
+    return status
 
 
 def process_directory(
@@ -186,8 +192,8 @@ def process_directory(
     provider: Optional[str] = None,
     credential_path: Optional[str] = None,
     image_root: Optional[str] = None,
-) -> None:
-    """Process all images in a directory.
+) -> Counter[DescribeStatus]:
+    """Process all images in a directory and count each outcome.
 
     Args:
         directory: Directory to search for images.
@@ -200,10 +206,12 @@ def process_directory(
         provider: Explicit galet provider; None -> routing (openai fallback).
         credential_path: Directory with galet credential files; None -> galet defaults.
     """
-    for path in iter_images(directory):
+    return Counter(
         process_image(path, preset=preset, overwrite=overwrite, image_root=image_root,
                       max_side=max_side, model=model, provider=provider,
                       credential_path=credential_path)
+        for path in iter_images(directory)
+    )
 
 
 def embed_metadata(directory: str) -> None:

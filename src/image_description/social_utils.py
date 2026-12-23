@@ -45,6 +45,8 @@ def build_social_text(
     caption_field: Optional[str] = None,
     extra_text: Optional[str] = None,
     char_limit: Optional[int] = None,
+    *,
+    include_hashtags: bool = True,
 ) -> str:
     """Build social media post text from sidecar data.
 
@@ -52,7 +54,7 @@ def build_social_text(
     Caption: by default original_description (the photographer's own words),
         falling back to image_description when missing. If caption_field is
         given (e.g. "social_caption"), that sidecar field is used instead.
-    Hashtags: processed via process_hashtags().
+    Hashtags: processed via process_hashtags() when include_hashtags is True.
 
     Returns the assembled post text, truncated to char_limit if set.
     """
@@ -80,9 +82,10 @@ def build_social_text(
         parts.append(extra_text.strip())
 
     # Hashtags
-    hashtags = (sidecar_data.get("hashtags") or "").strip()
-    if hashtags:
-        parts.append(process_hashtags(hashtags))
+    if include_hashtags:
+        hashtags = (sidecar_data.get("hashtags") or "").strip()
+        if hashtags:
+            parts.append(process_hashtags(hashtags))
 
     text = "\n\n".join(parts)
 
