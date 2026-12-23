@@ -2,6 +2,8 @@
 import argparse
 import shutil
 import subprocess
+import os
+import uuid
 from pathlib import Path
 
 
@@ -86,6 +88,21 @@ def make_command(paths, output, duration, fade, fps, movement, output_size=(720,
     return cmd
 
 
+
+def measured_duration(video):
+    """Read the actual media runtime; do not trust FFmpeg's exit status alone."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
+        check=True, capture_output=True, text=True,
+    )
+    try:
+        return float(result.stdout.strip())
+    except ValueError as error:
+        raise ValueError("Could not read rendered video duration") from error
+
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="Folder of prepared images")
@@ -106,8 +123,8 @@ def main(argv=None):
     parser.add_argument("--expected-images", type=int,
                         help="Abort unless the prepared folder contains exactly this many images")
     args = parser.parse_args(argv)
-    if not shutil.which("ffmpeg"):
-        parser.error("ffmpeg is required; install it using sudo apt install ffmpeg")
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        parser.error("ffmpeg and ffprobe are required; install using sudo apt install ffmpeg")
     if not args.input.is_dir():
         parser.error("input must be an existing directory")
     paths = sorted((p for p in args.input.iterdir()
@@ -133,12 +150,29 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a separate media file. A command timeout kills FFmpeg abruptly;
+    # never expose its incomplete output at the final, serveable path.
+    temporary = args.output.with_name(
+        f".{args.output.stem}.{uuid.uuid4().hex}.rendering.mp4"
+    )
+    command[-1] = str(temporary)
     print(f"Rendering {len(paths)} image(s) from {args.input}, {duration:g}s total, movement={args.movement}", flush=True)
     for photo in paths:
         print(f"  {photo.name}", flush=True)
-    subprocess.run(command, check=True)
-    print(f"Wrote {args.output} ({len(paths)} photos, {duration:g}s, "
-          f"{args.width}x{args.height}, {args.fade:g}s crossfade)")
+    try:
+        subprocess.run(command, check=True)
+        actual = measured_duration(temporary)
+        tolerance = max(0.3, 2 / args.fps)
+        if not (duration - tolerance <= actual <= duration + tolerance):
+            raise ValueError(
+                f"Invalid Reel duration: got {actual:.2f}s; expected {duration:.2f}s. "
+                "The previous completed video has not been replaced."
+            )
+        os.replace(temporary, args.output)
+    finally:
+        temporary.unlink(missing_ok=True)
+    print(f"Wrote {args.output} ({len(paths)} photos, {duration:g}s requested, "
+          f"{actual:.2f}s measured, {args.width}x{args.height}, {args.fade:g}s crossfade)")
 
 
 if __name__ == "__main__":
