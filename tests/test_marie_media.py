@@ -68,7 +68,7 @@ def test_reel_720p_mixed_input_sizes_and_two_seconds_per_photo(tmp_path):
         Image.new("RGB", size).save(path)
         photos.append(path)
     duration = marie_video_cli.total_duration(len(photos), 2.0, 0.4)
-    assert duration == pytest.approx(8.4)
+    assert duration == pytest.approx(10.0)
     cmd = marie_video_cli.make_command(photos, tmp_path / "reel.mp4",
                                        duration, 0.4, 30, "zoom")
     graph = cmd[cmd.index("-filter_complex") + 1]
@@ -107,3 +107,36 @@ def test_reel_ffmpeg_smoke_render(tmp_path):
     ])
     assert video.exists()
     assert video.stat().st_size > 1000
+
+
+def test_six_photos_five_seconds_each_with_zoom_out_and_expected_count(tmp_path, monkeypatch):
+    import pytest
+    import subprocess
+    source = tmp_path / "reel"
+    source.mkdir()
+    for idx in range(6):
+        Image.new("RGB", (54, 96)).save(source / f"{idx + 1:03d}.jpg")
+    captured = []
+    monkeypatch.setattr(marie_video_cli.shutil, "which", lambda binary: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(marie_video_cli.subprocess, "run", lambda command, check: captured.append(command))
+    output = tmp_path / "finished.mp4"
+    marie_video_cli.main([
+        str(source), "--output", str(output),
+        "--seconds-per-image", "5", "--fade", "0.4",
+        "--expected-images", "6", "--movement", "zoom-out"
+    ])
+    assert len(captured) == 1
+    cmd = captured[0]
+    assert cmd[cmd.index("-t") + 1] == "30.0"
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert graph.count("xfade=transition=fade") == 5
+    assert graph.count("zoompan=z='max(1,1.045-on*0.045/") == 6
+    assert sum(part == "-loop" for part in cmd) == 6
+
+    (source / "006.jpg").unlink()
+    with pytest.raises(SystemExit):
+        marie_video_cli.main([
+            str(source), "--output", str(output),
+            "--seconds-per-image", "5", "--expected-images", "6"
+        ])
+    assert len(captured) == 1  # incomplete input must never invoke FFmpeg
