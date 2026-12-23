@@ -790,3 +790,27 @@ never the uploaded originals; there is also a non-destructive `rename` preview.
 The finished web folder is then ready for `marie-publish` into an isolated
 website preview worktree. For a repeat batch, check existing sidecars and avoid
 `describe --overwrite` unless metadata regeneration is explicitly wanted.
+
+
+### Reel count, timing and zoom direction
+
+When Arla requests "five seconds per image", treat this as final video duration
+including transitions: six photos × five seconds = **30 seconds**. The renderer
+overlaps adjacent source clips internally while preserving the requested final
+duration. `--seconds` remains an explicit total-duration override.
+
+Prepare Reel JPEGs from the originals (full photograph on a blurred background):
+
+```bash
+marie-batch --batch batch-cbf6e10ca08f resize --format reel
+marie-batch --batch batch-cbf6e10ca08f reel \
+  --seconds-per-image 5 --movement zoom-out --fade 0.4 --overwrite
+```
+
+`marie-batch reel` automatically expects as many prepared JPEGs as there are
+original input images in the same batch. It refuses to render if the counts
+differ. For standalone `marie-video`, use `--expected-images N` to enforce
+the same check. The renderer prints the selected filenames and final
+duration before invoking FFmpeg. Only serve the output after the render
+succeeds. `--movement zoom` zooms in; `--movement zoom-out` zooms out.
+
