@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from image_description.marie_workspace import batch_paths
-from image_description.cli.marie_prepare_cli import main as prepare_main
+from image_description.cli.marie_prepare_cli import main as prepare_main, images_in
 from image_description.cli.marie_inspect_cli import inspect_batch
 from image_description.cli.marie_video_cli import main as video_main
 from image_description.cli.marie_describe_cli import main as describe_main
@@ -51,7 +51,9 @@ def main(argv=None):
     reel.add_argument("--seconds", type=float, help="Optional total video duration")
     reel.add_argument("--fade", type=float, default=0.4)
     reel.add_argument("--fps", type=int, default=30)
-    reel.add_argument("--movement", choices=["zoom", "none"], default="zoom")
+    reel.add_argument("--movement", choices=["zoom", "zoom-out", "none"], default="zoom")
+    reel.add_argument("--expected-images", type=int,
+                      help="Optional expected count; defaults to the count of original images in this batch")
     reel.add_argument("--supersample", type=int, choices=[1, 2, 3], default=2)
     reel.add_argument("--overwrite", action="store_true",
                       help="Replace existing Reel output")
@@ -115,8 +117,13 @@ def main(argv=None):
             parser.error(f"Prepare Reel images first: {paths.reel_images}")
         if paths.reel_video.exists() and not args.overwrite:
             parser.error("Finished Reel already exists; pass --overwrite to replace")
+        originals = images_in(paths.incoming)
+        expected = args.expected_images if args.expected_images is not None else len(originals)
+        if expected < 1:
+            parser.error("No original images in batch; cannot verify Reel completeness")
         arguments = [
-            str(paths.reel_images), "--output", str(paths.reel_video),
+            str(paths.reel_images), "--expected-images", str(expected),
+            "--output", str(paths.reel_video),
             "--seconds-per-image", str(args.seconds_per_image),
             "--fade", str(args.fade), "--fps", str(args.fps),
             "--movement", args.movement, "--supersample", str(args.supersample),

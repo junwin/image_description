@@ -63,6 +63,7 @@ def test_batch_inspect_and_resize_without_touching_originals(tmp_path, capsys):
 def test_reel_requires_prepared_images_and_does_not_overwrite(tmp_path, monkeypatch):
     source = tmp_path / "incoming" / BATCH
     source.mkdir(parents=True)
+    Image.new("RGB", (80, 120)).save(source / "first.png")
     prefix = ["--workspace", str(tmp_path), "--batch", BATCH]
     with pytest.raises(SystemExit):
         marie_batch_cli.main(prefix + ["reel"])
@@ -127,3 +128,19 @@ def test_describe_needs_web_resize_first(tmp_path):
     source.mkdir(parents=True)
     with pytest.raises(SystemExit):
         marie_batch_cli.main(["--workspace", str(tmp_path), "--batch", BATCH, "describe"])
+
+
+def test_reel_batch_passes_original_count_duration_and_zoom_out(tmp_path, monkeypatch):
+    source = tmp_path / "incoming" / BATCH
+    source.mkdir(parents=True)
+    for i in range(6):
+        Image.new("RGB", (80, 120)).save(source / f"{i:03d}.png")
+    (tmp_path / "prepared" / "reel" / BATCH).mkdir(parents=True)
+    called = []
+    monkeypatch.setattr(marie_batch_cli, "video_main", lambda args: called.append(args))
+    prefix = ["--workspace", str(tmp_path), "--batch", BATCH]
+    marie_batch_cli.main(prefix + ["reel", "--seconds-per-image", "5", "--movement", "zoom-out"])
+    assert len(called) == 1
+    assert called[0][called[0].index("--expected-images") + 1] == "6"
+    assert called[0][called[0].index("--seconds-per-image") + 1] == "5.0"
+    assert called[0][called[0].index("--movement") + 1] == "zoom-out"
