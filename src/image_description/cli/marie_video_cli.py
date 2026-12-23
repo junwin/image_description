@@ -6,12 +6,12 @@ from pathlib import Path
 
 
 def total_duration(image_count, seconds_per_image=2.0, fade=0.4):
-    """Crossfades overlap adjacent clips, shortening the finished movie."""
+    """Requested time is the final per-photo contribution, including crossfades."""
     if image_count < 1 or seconds_per_image <= 0 or fade < 0:
         raise ValueError("Image count/duration must be positive; fade cannot be negative")
     if image_count > 1 and fade >= seconds_per_image:
         raise ValueError("Fade must be shorter than the time per image")
-    return image_count * seconds_per_image - (image_count - 1) * fade
+    return image_count * seconds_per_image
 
 
 def make_command(paths, output, duration, fade, fps, movement, output_size=(720, 1280), supersample=2):
@@ -29,7 +29,7 @@ def make_command(paths, output, duration, fade, fps, movement, output_size=(720,
         raise ValueError("H.264 output dimensions must be positive and even")
     if supersample not in (1, 2, 3):
         raise ValueError("supersample must be 1, 2 or 3")
-    if movement not in ("none", "zoom"):
+    if movement not in ("none", "zoom", "zoom-out"):
         raise ValueError("movement must be none or zoom")
     clip = (duration + (n - 1) * fade) / n
     if n > 1 and fade >= clip:
@@ -44,7 +44,10 @@ def make_command(paths, output, duration, fade, fps, movement, output_size=(720,
             zoom, x, y = "1", "0", "0"
         else:
             # Small (~4.5%) animated zoom, alternating direction across clips.
-            zoom = "min(1.045,1+on*0.045/" + str(max(frames - 1, 1)) + ")"
+            if movement == "zoom-out":
+                zoom = "max(1,1.045-on*0.045/" + str(max(frames - 1, 1)) + ")"
+            else:
+                zoom = "min(1.045,1+on*0.045/" + str(max(frames - 1, 1)) + ")"
             position = "on/" + str(max(frames - 1, 1))
             x = ("(iw-iw/zoom)*" + position if i % 2 == 0
                  else "(iw-iw/zoom)*(1-" + position + ")")
@@ -98,8 +101,10 @@ def main(argv=None):
     parser.add_argument("--height", type=int, default=1280, help="Output height (default 1280)")
     parser.add_argument("--supersample", type=int, choices=[1, 2, 3], default=2,
                         help="Render motion at 2x resolution before downsampling (1 disables)")
-    parser.add_argument("--movement", choices=["zoom", "none"], default="zoom",
-                        help="Subtle zoom/pan or static images")
+    parser.add_argument("--movement", choices=["zoom", "zoom-out", "none"], default="zoom",
+                        help="Gentle zoom in, zoom out, or static images")
+    parser.add_argument("--expected-images", type=int,
+                        help="Abort unless the prepared folder contains exactly this many images")
     args = parser.parse_args(argv)
     if not shutil.which("ffmpeg"):
         parser.error("ffmpeg is required; install it using sudo apt install ffmpeg")
@@ -110,6 +115,11 @@ def main(argv=None):
                    key=lambda p: p.name.casefold())
     if not paths:
         parser.error("no images found")
+    if args.expected_images is not None:
+        if args.expected_images < 1:
+            parser.error("--expected-images must be positive")
+        if len(paths) != args.expected_images:
+            parser.error(f"Expected {args.expected_images} prepared images, found {len(paths)} in {args.input}; refusing incomplete Reel")
     if args.fps < 1 or min(args.width, args.height) < 1 or args.width % 2 or args.height % 2:
         parser.error("fps must be positive; width and height must be positive even numbers")
     try:
@@ -123,6 +133,9 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    print(f"Rendering {len(paths)} image(s) from {args.input}, {duration:g}s total, movement={args.movement}", flush=True)
+    for photo in paths:
+        print(f"  {photo.name}", flush=True)
     subprocess.run(command, check=True)
     print(f"Wrote {args.output} ({len(paths)} photos, {duration:g}s, "
           f"{args.width}x{args.height}, {args.fade:g}s crossfade)")
