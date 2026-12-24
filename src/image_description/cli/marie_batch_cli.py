@@ -164,6 +164,10 @@ def main(argv=None):
         if args.seconds is not None:
             arguments.extend(["--seconds", str(args.seconds)])
         if paths.storyboard.exists():
+            try:
+                read_storyboard(paths.storyboard, paths.reel_images, args.batch)
+            except StoryboardError as error:
+                parser.error(str(error))
             arguments.extend(["--storyboard", str(paths.storyboard)])
         video_main(arguments)
 
