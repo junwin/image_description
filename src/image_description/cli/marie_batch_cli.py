@@ -10,6 +10,9 @@ import json
 from pathlib import Path
 
 from image_description.marie_workspace import batch_paths
+from image_description.marie_storyboard import (
+    StoryboardError, default_storyboard, file_sha256, read_storyboard, save_storyboard,
+)
 from image_description.cli.marie_prepare_cli import main as prepare_main, images_in
 from image_description.cli.marie_inspect_cli import inspect_batch
 from image_description.cli.marie_video_cli import main as video_main
@@ -40,6 +43,12 @@ def main(argv=None):
     describe.add_argument("--model", help="AI model override")
     describe.add_argument("--provider", help="AI provider override")
     describe.add_argument("--credential-path", help="AI credentials override")
+
+    board = command.add_parser("storyboard", help="Create, inspect or update ordered image selection")
+    board.add_argument("--create", action="store_true", help="Create from the prepared Reel images")
+    board.add_argument("--overwrite", action="store_true", help="Reset an existing storyboard when creating")
+    board.add_argument("--update-from", type=Path, help="JSON manifest containing revised image order and inclusion")
+    board.add_argument("--expected-sha", help="SHA-256 returned by storyboard inspect; required for updates")
 
     command.add_parser("review-names", help="Show proposed web image renames without making changes")
     rename = command.add_parser("rename", help="Apply reviewed web image filenames and their sidecars")
@@ -75,6 +84,30 @@ def main(argv=None):
         try:
             print(json.dumps(inspect_batch(paths.incoming), indent=2))
         except (ValueError, OSError) as error:
+            parser.error(str(error))
+        return
+
+    if args.action == "storyboard":
+        try:
+            if args.create and args.update_from:
+                parser.error("--create and --update-from are mutually exclusive")
+            if args.create:
+                manifest = default_storyboard(args.batch, paths.reel_images)
+                sha = save_storyboard(paths.storyboard, manifest, paths.reel_images,
+                                      args.batch, overwrite=args.overwrite)
+            elif args.update_from is not None:
+                if not args.expected_sha:
+                    parser.error("--expected-sha is required when updating a storyboard")
+                candidate = json.loads(args.update_from.read_text(encoding="utf-8"))
+                sha = save_storyboard(paths.storyboard, candidate, paths.reel_images,
+                                      args.batch, expected_sha=args.expected_sha)
+                manifest = read_storyboard(paths.storyboard, paths.reel_images, args.batch)
+            else:
+                manifest = read_storyboard(paths.storyboard, paths.reel_images, args.batch)
+                sha = file_sha256(paths.storyboard)
+            print(json.dumps({"path": str(paths.storyboard), "sha256": sha,
+                              "storyboard": manifest}, indent=2, ensure_ascii=False))
+        except (StoryboardError, OSError, json.JSONDecodeError) as error:
             parser.error(str(error))
         return
 
@@ -130,6 +163,8 @@ def main(argv=None):
         ]
         if args.seconds is not None:
             arguments.extend(["--seconds", str(args.seconds)])
+        if paths.storyboard.exists():
+            arguments.extend(["--storyboard", str(paths.storyboard)])
         video_main(arguments)
 
 
