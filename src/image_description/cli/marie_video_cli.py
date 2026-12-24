@@ -6,6 +6,8 @@ import os
 import uuid
 from pathlib import Path
 
+from image_description.marie_storyboard import read_storyboard, validate_storyboard, StoryboardError
+
 
 def total_duration(image_count, seconds_per_image=2.0, fade=0.4):
     """Requested time is the final per-photo contribution, including crossfades."""
@@ -32,7 +34,7 @@ def make_command(paths, output, duration, fade, fps, movement, output_size=(720,
     if supersample not in (1, 2, 3):
         raise ValueError("supersample must be 1, 2 or 3")
     if movement not in ("none", "zoom", "zoom-out"):
-        raise ValueError("movement must be none or zoom")
+        raise ValueError("movement must be none, zoom or zoom-out")
     clip = (duration + (n - 1) * fade) / n
     if n > 1 and fade >= clip:
         raise ValueError("Crossfade must be shorter than each clip")
@@ -120,6 +122,8 @@ def main(argv=None):
                         help="Render motion at 2x resolution before downsampling (1 disables)")
     parser.add_argument("--movement", choices=["zoom", "zoom-out", "none"], default="zoom",
                         help="Gentle zoom in, zoom out, or static images")
+    parser.add_argument("--storyboard", type=Path,
+                        help="Optional storyboard JSON controlling image order and exclusions")
     parser.add_argument("--expected-images", type=int,
                         help="Abort unless the prepared folder contains exactly this many images")
     args = parser.parse_args(argv)
@@ -137,6 +141,12 @@ def main(argv=None):
             parser.error("--expected-images must be positive")
         if len(paths) != args.expected_images:
             parser.error(f"Expected {args.expected_images} prepared images, found {len(paths)} in {args.input}; refusing incomplete Reel")
+    if args.storyboard is not None:
+        try:
+            manifest = read_storyboard(args.storyboard, args.input)
+            paths = validate_storyboard(manifest, args.input)
+        except StoryboardError as error:
+            parser.error(str(error))
     if args.fps < 1 or min(args.width, args.height) < 1 or args.width % 2 or args.height % 2:
         parser.error("fps must be positive; width and height must be positive even numbers")
     try:
