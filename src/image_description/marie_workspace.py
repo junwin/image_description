@@ -30,6 +30,10 @@ class MarieBatchPaths:
         return self.workspace / "prepared" / "reel" / self.batch
 
     @property
+    def storyboard(self) -> Path:
+        return self.workspace / "storyboards" / f"{self.batch}.json"
+
+    @property
     def reel_video(self) -> Path:
         return self.workspace / "output" / "reels" / f"{self.batch}.mp4"
 
@@ -41,6 +45,7 @@ class MarieBatchPaths:
             "prepared_web": str(self.web),
             "prepared_reel": str(self.reel_images),
             "reel_video": str(self.reel_video),
+            "storyboard": str(self.storyboard),
         }
 
 
