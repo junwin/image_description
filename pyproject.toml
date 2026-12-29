@@ -12,6 +12,7 @@ dependencies = [
     "galet>=0.1.28",
     "openai>=3.0.0",
     "Pillow>=10.0.0",
+    "PyYAML>=6.0",
     "requests>=2.31.0",
 ]
 
