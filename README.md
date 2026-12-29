@@ -814,3 +814,47 @@ the same check. The renderer prints the selected filenames and final
 duration before invoking FFmpeg. Only serve the output after the render
 succeeds. `--movement zoom` zooms in; `--movement zoom-out` zooms out.
 
+
+
+## Media storyboards (experimental)
+
+A storyboard records a deliberate image order and an enabled/disabled selection
+without renaming, copying or modifying the original or prepared photographs. It
+is designed to support a future Lucy thumbnail editor for Reels and other image
+publishing. Storyboards currently use the prepared Reel images in a Marie-Parie
+batch; other publishing workflows can reuse the validation/model layer.
+
+```bash
+# First, prepare Reel images normally.
+marie-batch --batch batch-xxxxxxxxxxxx resize --format reel --fit contain-blur
+
+# Create a storyboard in ~/Pictures/marie-parie/storyboards/<batch>.json.
+marie-batch --batch batch-xxxxxxxxxxxx storyboard --create
+
+# Inspect its current order, enabled flags, optional cached sidecar summaries and SHA.
+marie-batch --batch batch-xxxxxxxxxxxx storyboard
+
+# Save edits from an external JSON file, using the last retrieved SHA.
+marie-batch --batch batch-xxxxxxxxxxxx storyboard \
+  --update-from edited-storyboard.json --expected-sha <sha256>
+
+# Any subsequent Reel uses the saved selection and exact order automatically.
+marie-batch --batch batch-xxxxxxxxxxxx reel --seconds-per-image 5 --movement zoom-out
+```
+
+Each manifest contains `version: 1`, the batch identifier, and an ordered
+`images` array with `filename`, `enabled`, and `summary` fields. To remove
+a photo from the resulting Reel, change its `enabled` field to `false`;
+the photograph remains on disk. The sequence can be rearranged without
+renaming images. All prepared images must be represented exactly once, even
+when disabled. The Reel refuses stale, incomplete, duplicate, or path-escaping
+manifests. At least one image must remain enabled.
+
+Existing batches without a storyboard are unchanged and retain sorted
+filename order. Cached `.json` sidecar descriptions are reused when creating
+the initial storyboard; descriptions do not trigger AI calls. A saved
+storyboard does not authorize publication or website updates.
+
+`--create --overwrite` explicitly **resets** a storyboard and discards
+its prior ordering. Interactive editors should read the SHA first and
+include it with updates to reject stale edits.
