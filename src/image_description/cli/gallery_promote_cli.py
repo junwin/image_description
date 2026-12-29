@@ -67,6 +67,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..sidecar import Sidecar
+from ..workflow_log import WorkflowLog
 from .ratings_cli import iter_sidecar_paths
 
 DEFAULT_ASSETS = "/home/junwin/src/repos/junwin.github.io/assets/images"
@@ -374,8 +375,36 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--merge", action="store_true", help="Append to the existing gallery.json instead of replacing it")
     parser.add_argument("--dry-run", action="store_true", help="Show what would happen; write nothing")
     parser.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+    parser.add_argument("--workflow-log-dir", metavar="DIR",
+                        help="Write a private JSONL execution log and emit one compact JSON stdout summary")
 
     args = parser.parse_args(argv)
+    if args.workflow_log_dir:
+        # Explicit opt-in keeps existing --json and human CLI consumers stable.
+        with WorkflowLog("gallery_promote", args.workflow_log_dir) as run:
+            try:
+                result = promote(
+                    folder=args.folder, top=args.top, assets=args.assets,
+                    gallery=args.gallery, url_prefix=args.url_prefix,
+                    merge=args.merge, dry_run=args.dry_run, raw=args.raw,
+                )
+                counts = {
+                    "processed": len(result["gallery_entries"]),
+                    "skipped": len(result["skipped"]),
+                    "written": 0 if args.dry_run else result["added_to_gallery"],
+                    "dry_run": args.dry_run,
+                }
+                run.event("completed", status="success", **counts)
+                print(json.dumps(run.summary(ok=True, **counts), ensure_ascii=False))
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                # Avoid leaking raw source paths, captions or API diagnostics
+                # into stdout or the persisted workflow log.
+                run.event("error", status="failed", reason=type(exc).__name__)
+                print(json.dumps(run.summary(ok=False, processed=0, skipped=0,
+                                             written=0, dry_run=args.dry_run)))
+                print(f"Error: {exc}", file=sys.stderr)
+                raise SystemExit(2)
+        return
     try:
         cmd_promote(args)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
