@@ -402,7 +402,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                 run.event("error", status="failed", reason=type(exc).__name__)
                 print(json.dumps(run.summary(ok=False, processed=0, skipped=0,
                                              written=0, dry_run=args.dry_run)))
-                print(f"Error: {exc}", file=sys.stderr)
+                print(f"Error: {type(exc).__name__} (see workflow log)", file=sys.stderr)
                 raise SystemExit(2)
         return
     try:
