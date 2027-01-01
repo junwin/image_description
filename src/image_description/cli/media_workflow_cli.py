@@ -194,14 +194,21 @@ def _process(args, log: WorkflowLog):
             raise ValueError("Duplicate sidecar in selection")
         if operation == "engagement-score":
             scored = 0
+            errors = 0
             for path in eligible:
-                sidecar = Sidecar.load(path)
-                result = ratings_cli.compute_scores(sidecar)
-                if result["platforms_published"] > 0:
-                    sidecar.save(path)
-                    scored += 1
-            log.event("completed", status="success", processed=len(eligible), written=scored)
-            return {"processed": len(eligible), "scored": scored, "written": scored}
+                try:
+                    sidecar = Sidecar.load(path)
+                    result = ratings_cli.compute_scores(sidecar)
+                    if result["platforms_published"] > 0:
+                        sidecar.save(path)
+                        scored += 1
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    errors += 1
+                    log.event("sidecar_error", reason=type(error).__name__)
+            log.event("completed", status="partial" if errors else "success",
+                      processed=len(eligible), written=scored, skipped=errors)
+            return {"processed": len(eligible), "scored": scored, "written": scored,
+                    "errors": errors, "partial": bool(errors)}
         # Preview is genuinely offline. The legacy ratings dry_run still
         # fetches live APIs, so do not call it unless --apply was requested.
         if not args.apply:
@@ -212,11 +219,16 @@ def _process(args, log: WorkflowLog):
         errors = 0
         fetched = 0
         for index, path in enumerate(eligible):
-            result = ratings_cli.scan_sidecar(
-                path, platforms=args.platforms.split(",") if args.platforms else None,
-                dry_run=not args.apply, refresh=args.refresh,
-                older_than_weeks=ratings_cli.OLDER_THAN_WEEKS,
-                older_post_probability=ratings_cli.OLDER_POST_PROBABILITY)
+            try:
+                result = ratings_cli.scan_sidecar(
+                    path, platforms=args.platforms.split(",") if args.platforms else None,
+                    dry_run=False, refresh=args.refresh,
+                    older_than_weeks=ratings_cli.OLDER_THAN_WEEKS,
+                    older_post_probability=ratings_cli.OLDER_POST_PROBABILITY)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                errors += 1
+                log.event("sidecar_error", reason=type(error).__name__)
+                continue
             errors += len(result.get("errors", []))
             fetched += result.get("live_fetches", 0)
             if args.file_delay > 0 and result.get("live_fetches", 0) and index < len(eligible) - 1:
