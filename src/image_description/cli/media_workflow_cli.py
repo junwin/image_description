@@ -157,7 +157,14 @@ def _process(args, log: WorkflowLog):
                 if not permitted or already:
                     raise ValueError("Publishing status changed during execution")
                 log.event("publishing", processed=published)
-                _publish_one(args.platform, image)
+                try:
+                    _publish_one(args.platform, image)
+                except (Exception, SystemExit) as error:
+                    # Some platform CLIs may fail after the remote API accepted
+                    # the post but before sidecar persistence. Never auto-retry.
+                    raise PublishOutcomeUncertain(
+                        "Publisher failed; remote post status needs manual verification"
+                    ) from error
                 # Guard against a publisher returning without recording the post.
                 _, now_published = _check_post(sidecar, args.platform)
                 if not now_published:
