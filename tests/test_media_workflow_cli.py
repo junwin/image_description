@@ -170,3 +170,76 @@ def test_failed_live_publisher_is_uncertain_and_does_not_retry(tmp_path, capsys,
     assert result["outcome_uncertain"] is True
     assert "network may have accepted" not in str(result)
     assert len(calls) == 1
+
+
+def test_engagement_folder_scan_uses_sidecars_without_images_or_batch(
+    tmp_path, capsys, monkeypatch
+):
+    from image_description.cli import ratings_cli
+    root = tmp_path / "published_work"
+    root.mkdir()
+    (root / "unrelated.json").write_text('{"hello": "world"}', encoding="utf-8")
+    (root / "orphan.json").write_text(json.dumps({
+        "publish_history": [{"platform": "mastodon", "post_id": "123"}]
+    }), encoding="utf-8")
+    called = []
+    def fake_scan(path, **options):
+        called.append((path, options))
+        return {"errors": [], "live_fetches": 1}
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", fake_scan)
+    result = _run(capsys, tmp_path / "logs", "engagement-scan",
+                  "--folder", root, "--apply", "--file-delay", "0")
+    assert result["ok"] is True
+    assert result["processed"] == 1
+    assert result["live_fetches"] == 1
+    assert called[0][0] == str(root / "orphan.json")
+    assert called[0][1]["dry_run"] is False
+
+
+def test_engagement_folder_preview_is_offline_and_does_not_write(
+    tmp_path, capsys, monkeypatch
+):
+    from image_description.cli import ratings_cli
+    root = tmp_path / "published_work"
+    root.mkdir()
+    (root / "orphan.json").write_text(json.dumps({"publish_history": []}),
+                                       encoding="utf-8")
+    before = (root / "orphan.json").read_bytes()
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *args, **kwargs: pytest.fail("called remote scan"))
+    result = _run(capsys, tmp_path / "logs", "engagement-scan",
+                  "--folder", root)
+    assert result["ok"] is True
+    assert result["processed"] == 1
+    assert result["live_fetches"] == 0
+    assert (root / "orphan.json").read_bytes() == before
+
+
+def test_engagement_folder_score_does_not_require_matching_images(
+    tmp_path, capsys
+):
+    folder = tmp_path / "published_work"
+    folder.mkdir()
+    path = folder / "orphan.json"
+    obj = Sidecar()
+    obj.add_publish_event("mastodon", "id-1", "https://example.invalid/post")
+    obj.publish_history[0]["engagement"] = {
+        "likes": 4, "reposts": 2, "comments": 1,
+    }
+    obj.save(str(path))
+    result = _run(capsys, tmp_path / "logs", "engagement-score",
+                  "--folder", folder)
+    assert result["ok"] is True
+    assert result["processed"] == 1
+    assert result["scored"] == 1
+    assert Sidecar.load(str(path)).extra["engagement_score"] == 7
+
+
+def test_engagement_folder_rejects_empty_directory(tmp_path, capsys):
+    folder = tmp_path / "empty"
+    folder.mkdir()
+    with pytest.raises(SystemExit) as error:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"),
+                                 "engagement-scan", "--folder", str(folder), "--apply"])
+    assert error.value.code == 2
+    assert json.loads(capsys.readouterr().out)["ok"] is False
