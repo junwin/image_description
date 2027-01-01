@@ -158,6 +158,65 @@ Safety rules:
   This is a multi-file move, not a single atomic filesystem transaction;
   avoid simultaneous writers to source/destination.
 
+## G. Single-command top-four website gallery update
+
+Use this for the recurring **top-four website promotion**. It replaces four
+separate Lumia tool invocations with a single orchestrated command:
+
+1. Move already-published sidecar + JPG/PNG (+ optional `.social.json`)
+   groups from the output folder into the published archive.
+2. Refresh engagement for all published sidecars, preserving the existing
+   cache, older-post sampling, and rate limits.
+3. Recalculate normalized scores using the existing ratings code.
+4. Copy the highest-scoring **four** images to the local
+   `junwin.github.io/assets/images` checkout and update `gallery/gallery.json`.
+   By default, merge the selected images with existing gallery records.
+
+**Preview, without moving files or calling platform APIs:**
+
+```bash
+media-workflow top-gallery \
+  --source /home/junwin/pishare/photography/work/2026/output \
+  --published /home/junwin/pishare/photography/work/2026/output/published_work
+```
+
+The preview shows the number of groups to archive and any already-ranked
+sidecars. Its top candidates are provisional because engagement has not been
+refreshed and source files have not yet been archived.
+
+**Execute, after reviewing the preview:**
+
+```bash
+media-workflow top-gallery \
+  --source /home/junwin/pishare/photography/work/2026/output \
+  --published /home/junwin/pishare/photography/work/2026/output/published_work \
+  --apply
+```
+
+Optional: `--top 4` (default), `--assets DIR`, `--gallery DIR`,
+`--replace-gallery` (explicit destructive replacement instead of merging),
+`--raw`, `--refresh`, `--file-delay 10`, and
+`--skip-engagement` (resume after engagement has **already been updated**).
+
+If engagement fails for any post, **the website is left unchanged**; previously
+completed archive and sidecar writes may remain. The returned compact
+`ok=false` result includes `failed_stage`, and structured logs show the
+last completed stage. Don't rerun the entire operation blindly.
+For example, after verifying a successful earlier engagement scan,
+`--skip-engagement` can resume scoring and promotion without another long
+network scan. The command also checks that the top N have images and alt text
+before writing website assets, and refuses to promote fewer than requested.
+
+The operation **does not make a Git commit, push a branch, deploy GitHub
+Pages, or publish to any social network**. It updates the local website
+working tree only. Review the changed files and commit/push separately.
+
+The command is deliberately limited to the existing `junwin.github.io`
+website layout and its configured `gallery.json` format. The source and
+published folders must reside on the same filesystem because the archive move
+is designed to avoid overwriting originals. If an archive step fails,
+inspect the filesystem before proceeding.
+
 ## Validation
 
 ```bash
