@@ -64,6 +64,7 @@ def main(argv=None):
     reel.add_argument("--expected-images", type=int,
                       help="Optional expected count; defaults to the count of original images in this batch")
     reel.add_argument("--supersample", type=int, choices=[1, 2, 3], default=2)
+    reel.add_argument("--render-log", type=Path, help="File for verbose FFmpeg subprocess output")
     reel.add_argument("--overwrite", action="store_true",
                       help="Replace existing Reel output")
 
@@ -163,6 +164,8 @@ def main(argv=None):
         ]
         if args.seconds is not None:
             arguments.extend(["--seconds", str(args.seconds)])
+        if args.render_log is not None:
+            arguments.extend(["--render-log", str(args.render_log)])
         if paths.storyboard.exists():
             try:
                 read_storyboard(paths.storyboard, paths.reel_images, args.batch)
