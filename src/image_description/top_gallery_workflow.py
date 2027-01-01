@@ -6,6 +6,7 @@ to the local junwin.github.io checkout, and only on explicit --apply.
 from __future__ import annotations
 
 import time
+import filecmp
 from pathlib import Path
 
 from image_description.published_move import plan_published_move, move_published
@@ -162,6 +163,23 @@ def run_top_gallery(
         )
         if len(preview["gallery_entries"]) != top or preview["skipped"]:
             raise TopGalleryError("promote", "Top-ranked images are missing files or alt text")
+        # Validate existing gallery before copying assets, and refuse to
+        # overwrite a different photograph merely because basenames match.
+        if merge:
+            gallery_promote_cli.load_gallery(gallery / "gallery.json")
+        selected_rows = gallery_promote_cli.rank_sidecars(str(published), raw=raw)[:top]
+        for row in selected_rows:
+            photo = gallery_promote_cli.find_image(
+                row["sidecar"], row["sidecar_path"], str(published))
+            if photo is None:
+                raise TopGalleryError("promote", "Selected photograph is missing")
+            target = assets / photo.name
+            if target.is_symlink():
+                raise TopGalleryError("promote", "Website asset destination is a symlink")
+            if target.exists() and (not target.is_file()
+                                   or not filecmp.cmp(photo, target, shallow=False)):
+                raise TopGalleryError(
+                    "promote", "Website asset name collides with a different photograph")
         promoted = gallery_promote_cli.promote(
             folder=str(published), top=top, assets=str(assets),
             gallery=str(gallery), url_prefix=url_prefix,
