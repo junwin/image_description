@@ -69,6 +69,7 @@ def _process(args, log: WorkflowLog):
             gallery=args.gallery, log=log, top=args.top,
             apply=args.apply, merge=not args.replace_gallery,
             refresh=args.refresh, skip_engagement=args.skip_engagement,
+            skip_archive=args.skip_archive,
             file_delay=args.file_delay, raw=args.raw,
             url_prefix=args.url_prefix,
         )
@@ -307,6 +308,8 @@ def main(argv=None):
                          help="Move, fetch, score and copy to website (default preview only)")
     gallery.add_argument("--skip-engagement", action="store_true",
                          help="Resume after a previously successful engagement scan")
+    gallery.add_argument("--skip-archive", action="store_true",
+                         help="Rank existing published folder without moving source files")
     gallery.add_argument("--refresh", action="store_true",
                          help="Bypass engagement cache/older-post sampling")
     gallery.add_argument("--file-delay", type=float, default=10.0,
@@ -394,6 +397,10 @@ def main(argv=None):
                 result = log.summary(ok=False)
                 if hasattr(error, "stage"):
                     result["failed_stage"] = error.stage
+                    # Bounded, explicit validation reason; never return traceback
+                    # or raw API diagnostics in the compact agent result.
+                    if error.stage == "archive":
+                        result["reason"] = str(error)[:400]
                 if isinstance(error, PublishOutcomeUncertain):
                     result["outcome_uncertain"] = True
                     result["message"] = "Inspect remote platform before retrying"
