@@ -76,15 +76,18 @@ media-workflow publish --manifest /path/to/collection.json --platform mastodon
 media-workflow publish --manifest /path/to/collection.json \
     --platform mastodon --approve
 
-# Offline readiness check (no requests, no changes):
-media-workflow engagement-scan --manifest /path/to/collection.json
+# Update engagement for ALL published sidecars in a folder. No batch required:
+media-workflow engagement-scan --folder /path/to/published_work --apply
 
-# Fetch and persist engagement data, honouring existing cache/older-post sampling:
+# Dry-run inventory (no API calls, no sidecar writes):
+media-workflow engagement-scan --folder /path/to/published_work
+
+# Existing collection manifests are also supported:
 media-workflow engagement-scan --manifest /path/to/collection.json \
     --apply --platforms mastodon,tumblr
 
-# Recalculate normalized engagement scores from already saved data (offline):
-media-workflow engagement-score --manifest /path/to/collection.json
+# Recalculate saved scores offline, directly from a folder:
+media-workflow engagement-score --folder /path/to/published_work
 ```
 
 The publisher reuses existing Mastodon, Facebook, Bluesky, Pixelfed and
@@ -98,6 +101,15 @@ the next post proceeds. If the remote post outcome cannot be confirmed,
 A batch might partially publish if a later platform call fails; check the
 sidecar history and JSONL logs before retrying. API credentials are read by
 the existing platform-specific CLIs.
+
+**Important: when a user supplies a folder and asks to update engagement,
+pass that folder directly with `--folder ... --apply`. Do not build a batch,
+enumerate images, require an image for every sidecar, or rewrite image identity
+metadata.** The ratings scanner discovers JSON sidecars with a
+`publish_history` list recursively and ignores unrelated JSON files.
+The folder-based option also works for `engagement-score`. Use `--manifest`
+only when the user specifically wants engagement for a saved selection.
+`--folder` and `--manifest` are mutually exclusive.
 
 Engagement scans use the existing rate-limiting, caching, sampling and
 scoring rules. `--apply` is required to contact remote APIs; the default
