@@ -59,6 +59,20 @@ def _check_post(sidecar, platform):
 
 def _process(args, log: WorkflowLog):
     operation = args.action
+    if operation == "top-gallery":
+        from image_description.top_gallery_workflow import run_top_gallery
+        from image_description.cli.gallery_promote_cli import (
+            DEFAULT_ASSETS, DEFAULT_GALLERY, DEFAULT_URL_PREFIX,
+        )
+        return run_top_gallery(
+            source=args.source, published=args.published, assets=args.assets,
+            gallery=args.gallery, log=log, top=args.top,
+            apply=args.apply, merge=not args.replace_gallery,
+            refresh=args.refresh, skip_engagement=args.skip_engagement,
+            file_delay=args.file_delay, raw=args.raw,
+            url_prefix=args.url_prefix,
+        )
+
     if operation == "move-published":
         from image_description.published_move import (
             plan_published_move, move_published,
@@ -270,6 +284,34 @@ def main(argv=None):
                         help="Private JSONL workflow logs (default ~/.local/state/image_description/workflows)")
     sub = parser.add_subparsers(dest="action", required=True)
 
+    gallery = sub.add_parser(
+        "top-gallery",
+        help="Archive published media, refresh engagement, score and promote top images to website",
+    )
+    gallery.add_argument("--source", required=True, type=Path,
+                         help="Folder containing newly published photographs")
+    gallery.add_argument("--published", required=True, type=Path,
+                         help="Archive folder of published sidecars and photographs")
+    gallery.add_argument("--top", type=int, default=4,
+                         help="Number of top-ranked images to promote (default 4)")
+    gallery.add_argument("--assets", type=Path, default=Path(
+        "/home/junwin/src/repos/junwin.github.io/assets/images"))
+    gallery.add_argument("--gallery", type=Path, default=Path(
+        "/home/junwin/src/repos/junwin.github.io/gallery"))
+    gallery.add_argument("--url-prefix", default="/assets/images")
+    gallery.add_argument("--raw", action="store_true",
+                         help="Use raw rather than normalized engagement scores")
+    gallery.add_argument("--replace-gallery", action="store_true",
+                         help="Replace website gallery instead of merging existing entries")
+    gallery.add_argument("--apply", action="store_true",
+                         help="Move, fetch, score and copy to website (default preview only)")
+    gallery.add_argument("--skip-engagement", action="store_true",
+                         help="Resume after a previously successful engagement scan")
+    gallery.add_argument("--refresh", action="store_true",
+                         help="Bypass engagement cache/older-post sampling")
+    gallery.add_argument("--file-delay", type=float, default=10.0,
+                         help="Delay between sidecars that make live API calls")
+    
     move = sub.add_parser("move-published",
                           help="Preview or move published sidecars with adjacent JPG/PNG files")
     move.add_argument("--source", required=True, type=Path, help="Source folder A")
@@ -322,6 +364,8 @@ def main(argv=None):
                               help="Pause between sidecars that make API calls")
 
     args = parser.parse_args(argv)
+    if args.action == "top-gallery" and (args.file_delay < 0 or args.top < 1):
+        parser.error("--file-delay must be nonnegative and --top must be positive")
     if args.action == "engagement-scan" and args.file_delay < 0:
         parser.error("--file-delay must be non-negative")
     try:
@@ -348,6 +392,8 @@ def main(argv=None):
             except Exception as error:
                 log.event("error", status="failed", reason=type(error).__name__)
                 result = log.summary(ok=False)
+                if hasattr(error, "stage"):
+                    result["failed_stage"] = error.stage
                 if isinstance(error, PublishOutcomeUncertain):
                     result["outcome_uncertain"] = True
                     result["message"] = "Inspect remote platform before retrying"
