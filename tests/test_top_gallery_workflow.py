@@ -230,3 +230,65 @@ def test_archive_error_includes_filename_without_running_engagement(
     assert "orphan.json" in data["reason"]
     assert "no adjacent" in data["reason"]
     assert not published.exists()
+
+
+def test_top_gallery_fills_requested_count_past_ineligible_high_rank(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    source.mkdir()
+    # Five scored photographs: top-ranked photo4 has no alt text, so the
+    # other four should be selected in score order without an API call.
+    for i in range(5):
+        photo = _photo(published, f"photo{i}.jpg",
+                       alt="" if i == 4 else "A valid photo")
+        _fake_scan(str(photo.with_suffix(".json")))
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *a, **kw: pytest.fail("unexpected API call"))
+    result = _run(capsys, tmp_path, _args(
+        source, published, assets, gallery,
+        "--top", "4", "--skip-archive", "--skip-engagement", "--apply"))
+    assert result["ok"] is True
+    assert result["promoted"] == 4
+    assert result["excluded_ineligible"] == 1
+    assert result["excluded_examples"][0]["sidecar"] == "photo4.json"
+    assert sorted(p.name for p in assets.iterdir()) == [
+        "photo0.jpg", "photo1.jpg", "photo2.jpg", "photo3.jpg"]
+
+
+def test_top_gallery_incomplete_selection_returns_specific_reason(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    source.mkdir()
+    photo = _photo(published, "photo0.jpg", alt="")
+    _fake_scan(str(photo.with_suffix(".json")))
+    cmd = _args(source, published, assets, gallery, "--top", "1",
+                "--skip-archive", "--skip-engagement", "--apply")
+    with pytest.raises(SystemExit) as exit_info:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"), *cmd])
+    assert exit_info.value.code == 2
+    response = json.loads(capsys.readouterr().out)
+    assert response["failed_stage"] == "promote"
+    assert "photo0.json" in response["reason"]
+    assert "missing image_description" in response["reason"]
+    assert not list(assets.iterdir())
+
+
+def test_top_gallery_collision_reason_includes_filename(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    source.mkdir()
+    photo = _photo(published, "photo0.jpg")
+    _fake_scan(str(photo.with_suffix(".json")))
+    (assets / "photo0.jpg").write_bytes(b"unrelated")
+    cmd = _args(source, published, assets, gallery, "--top", "1",
+                "--skip-archive", "--skip-engagement", "--apply")
+    with pytest.raises(SystemExit) as exit_info:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"), *cmd])
+    assert exit_info.value.code == 2
+    response = json.loads(capsys.readouterr().out)
+    assert response["failed_stage"] == "promote"
+    assert "photo0.jpg" in response["reason"]
+    assert (assets / "photo0.jpg").read_bytes() == b"unrelated"
