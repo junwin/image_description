@@ -243,3 +243,34 @@ def test_engagement_folder_rejects_empty_directory(tmp_path, capsys):
                                  "engagement-scan", "--folder", str(folder), "--apply"])
     assert error.value.code == 2
     assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_engagement_folder_partial_failure_continues_with_other_sidecars(
+    tmp_path, capsys, monkeypatch
+):
+    from image_description.cli import ratings_cli
+    root = tmp_path / "published_work"
+    root.mkdir()
+    for name in ("a.json", "b.json"):
+        (root / name).write_text(json.dumps({
+            "publish_history": [{"platform": "mastodon", "post_id": name}]
+        }), encoding="utf-8")
+    scanned = []
+    def fake_scan(path, **options):
+        scanned.append(Path(path).name)
+        if Path(path).name == "a.json":
+            raise ValueError("bad sidecar")
+        return {"errors": [], "live_fetches": 1}
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", fake_scan)
+    with pytest.raises(SystemExit) as error:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"),
+                                 "engagement-scan", "--folder", str(root),
+                                 "--apply", "--file-delay", "0"])
+    assert error.value.code == 3
+    output = capsys.readouterr().out.strip().splitlines()
+    assert len(output) == 1
+    result = json.loads(output[0])
+    assert result["ok"] is False
+    assert result["partial"] is True
+    assert result["errors"] == 1
+    assert scanned == ["a.json", "b.json"]
