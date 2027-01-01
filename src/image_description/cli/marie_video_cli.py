@@ -174,7 +174,12 @@ def main(argv=None):
     try:
         if args.render_log is not None:
             args.render_log.parent.mkdir(parents=True, exist_ok=True)
-            with args.render_log.open("a", encoding="utf-8") as stream:
+            # Restrict logs to the invoking user; never follow a log symlink.
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(args.render_log, flags, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 subprocess.run(command, check=True, stdout=stream,
                                stderr=subprocess.STDOUT)
         else:
