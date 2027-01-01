@@ -249,6 +249,28 @@ bypass all social API checks and score the already-stored data regardless
 of age. The existing gallery is merged by default; `--replace-gallery`
 requires explicit selection.
 
+### Top N eligibility and troubleshooting
+
+The gallery workflow ranks all scored published sidecars, then chooses the
+highest-ranked **N eligible photographs**. An entry is ineligible if its
+image cannot be found **inside the published archive**, if the
+`image_description` required for accessible gallery alt text is missing, or
+if it references a duplicate photograph. Ineligible entries are skipped and
+the next ranked entry is considered until the requested count is met.
+
+The one-line JSON result reports `excluded_ineligible` and up to five
+`excluded_examples`. If there are fewer than N eligible photographs, the
+workflow exits without changing the website and returns `failed_stage=promote`
+with a bounded `reason` identifying the missing count and example sidecars.
+The website preflight also blocks filename collisions with different existing
+assets and includes the conflicting filename in the reason. The workflow
+**never silently writes fewer than the requested N**.
+
+For a Top 4 -> Top 50 rerank, use `--skip-archive --skip-engagement` to
+reuse existing sidecars and scores. Existing gallery merging is still the
+default, so `--replace-gallery` is necessary if the website should show
+**exactly** the selected Top N rather than retain earlier selections.
+
 If engagement fails for any post, **the website is left unchanged**; previously
 completed archive and sidecar writes may remain. The returned compact
 `ok=false` result includes `failed_stage`, and structured logs show the
