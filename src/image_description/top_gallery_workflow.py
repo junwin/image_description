@@ -167,50 +167,96 @@ def run_top_gallery(
     if scored < top:
         raise TopGalleryError("promote", "Not enough engagement-scored sidecars for requested top count")
 
-    # The gallery helper can silently skip missing images/alt text. Require
-    # a complete top-N dry-run before doing ANY website writes.
+    # Choose the highest-ranked ELIGIBLE images, not merely the first N
+    # scores. Missing files/alt text are a per-photo problem; advance down
+    # the ranking to fill the requested selection, but never silently copy
+    # fewer images than requested.
     _stage(log, "promote", count=top)
     try:
-        preview = gallery_promote_cli.promote(
-            folder=str(published), top=top, assets=str(assets),
-            gallery=str(gallery), url_prefix=url_prefix,
-            merge=merge, dry_run=True, raw=raw,
-        )
-        if len(preview["gallery_entries"]) != top or preview["skipped"]:
-            raise TopGalleryError("promote", "Top-ranked images are missing files or alt text")
-        # Validate existing gallery before copying assets, and refuse to
-        # overwrite a different photograph merely because basenames match.
-        if merge:
-            gallery_promote_cli.load_gallery(gallery / "gallery.json")
-        selected_rows = gallery_promote_cli.rank_sidecars(str(published), raw=raw)[:top]
-        for row in selected_rows:
+        ranked = gallery_promote_cli.rank_sidecars(str(published), raw=raw)
+        selected = []
+        ineligible = []
+        seen_images = set()
+        root = published.resolve()
+        for row in ranked:
+            if len(selected) == top:
+                break
             photo = gallery_promote_cli.find_image(
                 row["sidecar"], row["sidecar_path"], str(published))
-            if photo is None:
-                raise TopGalleryError("promote", "Selected photograph is missing")
+            if photo is None or not photo.is_relative_to(root):
+                ineligible.append({"sidecar": Path(row["sidecar_path"]).name,
+                                   "reason": "missing image in published folder"})
+                continue
+            alt = (row["sidecar"].image_description or "").strip()
+            if not alt:
+                ineligible.append({"sidecar": Path(row["sidecar_path"]).name,
+                                   "reason": "missing image_description"})
+                continue
+            # Avoid adding the same photo twice when duplicate sidecar data exists.
+            if photo in seen_images:
+                ineligible.append({"sidecar": Path(row["sidecar_path"]).name,
+                                   "reason": "duplicate photograph"})
+                continue
+            seen_images.add(photo)
+            selected.append((photo, alt))
+
+        if len(selected) != top:
+            detail = ", ".join(
+                f"{item['sidecar']}: {item['reason']}"
+                for item in ineligible[:5]
+            )
+            raise TopGalleryError(
+                "promote",
+                f"Only {len(selected)} eligible photographs found for Top {top} "
+                f"among {len(ranked)} scored sidecars; skipped "
+                f"{len(ineligible)} incomplete records"
+                + (f" (first: {detail})" if detail else ""),
+            )
+
+        # Preflight the complete website change BEFORE copying a single file.
+        # Same-name/different-content assets must never be overwritten.
+        entries = []
+        selected_names = set()
+        for photo, alt in selected:
+            if photo.name.casefold() in selected_names:
+                raise TopGalleryError(
+                    "promote", f"Duplicate website asset name: {photo.name}")
+            selected_names.add(photo.name.casefold())
             target = assets / photo.name
             if target.is_symlink():
-                raise TopGalleryError("promote", "Website asset destination is a symlink")
+                raise TopGalleryError(
+                    "promote", f"Website asset destination is a symlink: {photo.name}")
             if target.exists() and (not target.is_file()
                                    or not filecmp.cmp(photo, target, shallow=False)):
                 raise TopGalleryError(
-                    "promote", "Website asset name collides with a different photograph")
-        promoted = gallery_promote_cli.promote(
-            folder=str(published), top=top, assets=str(assets),
-            gallery=str(gallery), url_prefix=url_prefix,
-            merge=merge, dry_run=False, raw=raw,
-        )
+                    "promote",
+                    f"Website asset name collides with a different photograph: {photo.name}")
+            entries.append({
+                "file": f"{url_prefix.rstrip('/')}/{photo.name}",
+                "alt": alt,
+            })
+        existing = gallery_promote_cli.load_gallery(gallery / "gallery.json")
+        if merge:
+            combined, added = gallery_promote_cli.merge_gallery(existing, entries)
+        else:
+            combined, added = entries, len(entries)
+        for photo, _alt in selected:
+            gallery_promote_cli.copy_image(photo, assets)
+        gallery_promote_cli.write_gallery_json(combined, gallery / "gallery.json")
     except TopGalleryError:
         raise
     except (OSError, ValueError) as error:
-        raise TopGalleryError("promote", "Website assets/gallery update failed") from error
-    if len(promoted["gallery_entries"]) != top or promoted["skipped"]:
-        raise TopGalleryError("promote", "Incomplete website gallery promotion")
+        raise TopGalleryError(
+            "promote", f"Website assets/gallery update failed: {type(error).__name__}"
+        ) from error
     _end(log, "promote", count=top)
     result.update({
-        "promoted": top, "assets_copied": len(promoted["copied"]),
-        "gallery_entries_added": promoted["added_to_gallery"],
-        "gallery_json": promoted["gallery_json"],
+        "promoted": top, "assets_copied": len(selected),
+        "gallery_entries_added": added,
+        "gallery_json": str(gallery / "gallery.json"),
+        "excluded_ineligible": len(ineligible),
+        "excluded_examples": ineligible[:5],
+        "ranked": len(ranked),
         "published_to_git": False,
     })
     return result
