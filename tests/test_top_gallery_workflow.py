@@ -1,0 +1,149 @@
+"""Regression tests for single-call archive -> engagement -> top-four website update."""
+import json
+from pathlib import Path
+
+import pytest
+
+from image_description.cli import media_workflow_cli, ratings_cli
+from image_description.sidecar import Sidecar
+
+
+def _photo(folder: Path, name: str, *, published=True, alt="A photo"):
+    folder.mkdir(parents=True, exist_ok=True)
+    image = folder / name
+    image.write_bytes(b"fake picture")
+    sidecar = Sidecar(image_filename=image.name, image_description=alt)
+    if published:
+        sidecar.add_publish_event("mastodon", image.stem + "-post",
+                                  "https://example.invalid/post")
+    sidecar.save(str(image.with_suffix(".json")))
+    return image
+
+
+def _layout(tmp_path):
+    source = tmp_path / "output"
+    published = tmp_path / "published"
+    site = tmp_path / "junwin.github.io"
+    assets = site / "assets" / "images"
+    gallery = site / "gallery"
+    assets.mkdir(parents=True)
+    gallery.mkdir()
+    (gallery / "gallery.json").write_text(
+        json.dumps([{"file": "/assets/images/previous.jpg", "alt": "Previously chosen"}]))
+    return source, published, assets, gallery
+
+
+def _args(source, published, assets, gallery, *extra):
+    return ["top-gallery", "--source", str(source),
+            "--published", str(published),
+            "--assets", str(assets), "--gallery", str(gallery), *extra]
+
+
+def _run(capsys, tmp_path, args):
+    media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"), *args])
+    return json.loads(capsys.readouterr().out)
+
+
+def _fake_scan(path, **kwargs):
+    sc = Sidecar.load(path)
+    for event in sc.publish_history:
+        event["engagement"] = {
+            "likes": int(Path(path).stem.removeprefix("photo")) + 1,
+            "reposts": 0, "comments": 0, "scanned_at": "2027-01-01T12:00:00+00:00",
+        }
+    sc.save(path)
+    return {"errors": [], "live_fetches": 1}
+
+
+def test_top_gallery_preview_is_offline_and_does_not_move_files(tmp_path, capsys, monkeypatch):
+    source, published, assets, gallery = _layout(tmp_path)
+    for i in range(4):
+        _photo(source, f"photo{i}.jpg")
+    _photo(source, "draft.png", published=False)
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *a, **kw: pytest.fail("preview called engagement API"))
+    result = _run(capsys, tmp_path, _args(source, published, assets, gallery))
+    assert result["ok"] is True
+    assert result["dry_run"] is True
+    assert result["archive_groups"] == 4
+    assert result["archive_files"] == 8
+    assert not published.exists()
+    assert (source / "draft.png").exists()
+    assert json.loads((gallery / "gallery.json").read_text()) == [
+        {"file": "/assets/images/previous.jpg", "alt": "Previously chosen"}]
+
+
+def test_top_gallery_apply_archives_scores_and_merges_top_four(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    for i in range(5):
+        _photo(source, f"photo{i}.jpg")
+    _photo(source, "draft.png", published=False)
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", _fake_scan)
+    monkeypatch.setattr("image_description.top_gallery_workflow.time.sleep", lambda _: None)
+    result = _run(capsys, tmp_path, _args(
+        source, published, assets, gallery, "--apply", "--file-delay", "0"))
+    assert result["ok"] is True
+    assert result["promoted"] == 4
+    assert result["moved_groups"] == 5
+    assert result["moved_files"] == 10
+    assert result["scored"] == 5
+    assert result["published_to_git"] is False
+    assert (source / "draft.png").exists()
+    assert sorted(p.name for p in assets.iterdir()) == [
+        "photo1.jpg", "photo2.jpg", "photo3.jpg", "photo4.jpg"]
+    gallery_data = json.loads((gallery / "gallery.json").read_text())
+    assert len(gallery_data) == 5
+    assert gallery_data[0]["file"] == "/assets/images/previous.jpg"
+    assert len(list((tmp_path / "logs").glob("*.jsonl"))) == 1
+
+
+def test_top_gallery_scan_failure_stops_before_website_change(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    _photo(source, "photo0.jpg")
+    def failing_scan(path, **kwargs):
+        return {"errors": ["network failure"], "live_fetches": 0}
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", failing_scan)
+    cmd = _args(source, published, assets, gallery, "--apply", "--file-delay", "0")
+    with pytest.raises(SystemExit) as exit_info:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"), *cmd])
+    assert exit_info.value.code == 2
+    output = json.loads(capsys.readouterr().out)
+    assert output["ok"] is False
+    assert output["failed_stage"] == "engagement"
+    assert (published / "photo0.jpg").is_file()
+    assert not list(assets.iterdir())
+    assert len(json.loads((gallery / "gallery.json").read_text())) == 1
+
+
+def test_top_gallery_missing_top_alt_blocks_website_copy(tmp_path, capsys, monkeypatch):
+    source, published, assets, gallery = _layout(tmp_path)
+    _photo(source, "photo0.jpg", alt="")
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", _fake_scan)
+    cmd = _args(source, published, assets, gallery, "--top", "1",
+                "--apply", "--file-delay", "0")
+    with pytest.raises(SystemExit) as exit_info:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"), *cmd])
+    assert exit_info.value.code == 2
+    output = json.loads(capsys.readouterr().out)
+    assert output["failed_stage"] == "promote"
+    assert not list(assets.iterdir())
+    assert len(json.loads((gallery / "gallery.json").read_text())) == 1
+
+
+def test_top_gallery_resume_without_refetch(tmp_path, capsys, monkeypatch):
+    source, published, assets, gallery = _layout(tmp_path)
+    for i in range(4):
+        image = _photo(published, f"photo{i}.jpg")
+        _fake_scan(str(image.with_suffix(".json")))
+    source.mkdir()
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *args, **kw: pytest.fail("unexpected live fetch"))
+    result = _run(capsys, tmp_path, _args(
+        source, published, assets, gallery, "--apply", "--skip-engagement"))
+    assert result["promoted"] == 4
+    assert result["moved_groups"] == 0
+    assert (gallery / "gallery.json").is_file()
