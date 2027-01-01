@@ -208,21 +208,28 @@ def merge_gallery(
     existing: List[Dict[str, str]],
     new_entries: List[Dict[str, str]],
 ) -> Tuple[List[Dict[str, str]], int]:
-    """Append new entries, skipping files already present in the gallery."""
-    known_files = {
-        (entry.get("file") or "").split("/")[-1] for entry in existing
-    }
-    merged = list(existing)
-    added = 0
-    for entry in new_entries:
-        basename = (entry.get("file") or "").split("/")[-1]
-        if basename in known_files:
-            continue
-        merged.append(entry)
-        known_files.add(basename)
-        added += 1
-    return merged, added
+    """Prioritize ranked selections, retaining unselected historical entries.
 
+    new_entries must already be in engagement-score order. Existing selected
+    images get their updated entry and rank, not their previous gallery
+    position. Unselected historical entries remain in their original order.
+    """
+    known_files = {
+        (entry.get("file") or "").split("/")[-1]
+        for entry in existing
+    }
+    merged = []
+    seen = set()
+    for entry in [*new_entries, *existing]:
+        basename = (entry.get("file") or "").split("/")[-1]
+        if basename not in seen:
+            merged.append(entry)
+            seen.add(basename)
+    added = sum(
+        (entry.get("file") or "").split("/")[-1] not in known_files
+        for entry in new_entries
+    )
+    return merged, added
 
 # ---------------------------------------------------------------------------
 #  promote
