@@ -1,0 +1,120 @@
+# One-call media workflows (draft)
+
+The new `media-workflow` entry point composes existing `image_description`
+CLIs without making an LLM manage each intermediate command. Install with the
+documented `python -m pip install -e ".[dev]"`. Each call returns **one
+machine-readable JSON line** on stdout, with `ok`, `run_id` and `log_path`.
+The run's `started`, intermediate milestones and `finished` events are
+recorded in an owner-only JSONL log under
+`~/.local/state/image_description/workflows/`. Override with `--log-dir`
+**before** the subcommand.
+
+## C. Render a storyboard Reel in one invocation
+
+```bash
+media-workflow reel --batch batch-14d315a49faa \
+    --require-storyboard --seconds-per-image 5 --movement zoom-out
+```
+
+Optional: `--workspace ~/Pictures/marie-parie`, `--seconds 30`,
+`--fade 0.4`, `--fit contain-blur`, `--overwrite`.
+
+This validates the original batch inventory, prepares missing Reel images,
+loads the existing saved storyboard when present, renders in saved order using
+only enabled images, checks the actual MP4 duration using ffprobe and returns
+its output path, selected filenames and image count. It will **not** silently
+overwrite an existing MP4; re-render requires `--overwrite`. By default,
+`--require-storyboard` is not set for backwards compatibility. Set it
+whenever the caller explicitly requests a storyboard Reel.
+
+Verbose FFmpeg output is redirected to a separate private `.ffmpeg.log`
+file alongside the workflow JSONL log, rather than being sent to the LLM.
+No video is served or published by this CLI; Lucy's `serve_video` remains
+a separate approved operation. For failures, inspect the JSONL/FFmpeg logs.
+The lower-level `marie-batch reel` and `marie-video` commands remain
+supported as before.
+
+## D. Reference-only selection batches
+
+Use `batch-create` to freeze a set of root-relative image/sidecar references.
+It doesn't copy or change originals.
+
+```bash
+media-workflow batch-create --root ~/Pictures/photography \
+    --output ~/Pictures/collections/somerset.json \
+    --hashtag '#somerset' --hashtag '#landscape'
+media-workflow batch-create --root ~/Pictures/photography \
+    --output ~/Pictures/collections/handpicked.json \
+    --image 2026/photo-1.jpg --sidecar 2026/photo-2.json
+media-workflow batch-create --root ~/Pictures/photography \
+    --output ~/Pictures/collections/agent-picks.json \
+    --agent-selection /private/approved-image-list.json
+media-workflow batch-show ~/Pictures/collections/handpicked.json
+```
+
+Agent selection is a JSON array of root-relative image paths, or objects
+with `image` and optional `sidecar` paths. The manifest records an ID,
+absolute source root and ordered image/sidecar references. Hashtag filtering
+is case-insensitive and requires **all** requested hashtags. It snapshots
+membership when created; changes to hashtags do not silently add new images
+to an existing batch. Existing manifest files will not be replaced. Files
+and sidecars are validated on consumption. Symlinks, traversal and missing
+images are rejected. **Source files are referenced, not made immutable.**
+
+This selection format is intentionally separate from the
+`incoming/batch-...` Marie-Parie layout and from `storyboards/<batch>.json`.
+The existing Lucy storyboard editor continues to operate on the latter; a
+future adapter can bridge the formats when needed.
+
+## E. Publish selected sidecars or refresh engagement
+
+```bash
+# Offline preflight, no post or external API call:
+media-workflow publish --manifest /path/to/collection.json --platform mastodon
+
+# Only after the user explicitly approves the selected images:
+media-workflow publish --manifest /path/to/collection.json \
+    --platform mastodon --approve
+
+# Offline readiness check (no requests, no changes):
+media-workflow engagement-scan --manifest /path/to/collection.json
+
+# Fetch and persist engagement data, honouring existing cache/older-post sampling:
+media-workflow engagement-scan --manifest /path/to/collection.json \
+    --apply --platforms mastodon,tumblr
+
+# Recalculate normalized engagement scores from already saved data (offline):
+media-workflow engagement-score --manifest /path/to/collection.json
+```
+
+The publisher reuses existing Mastodon, Facebook, Bluesky, Pixelfed and
+Tumblr `cmd_post` methods. Only one platform per invocation is supported.
+The entire selection is preflighted: each unposted image must have a sidecar
+with `can_publish=true`; previously published images for the requested
+platform are skipped based on `publish_history`. `--approve` is mandatory
+for real publishing. After each post the sidecar must record an event before
+the next post proceeds. If the remote post outcome cannot be confirmed,
+**do not automatically retry**; inspect the platform to avoid duplicates.
+A batch might partially publish if a later platform call fails; check the
+sidecar history and JSONL logs before retrying. API credentials are read by
+the existing platform-specific CLIs.
+
+Engagement scans use the existing rate-limiting, caching, sampling and
+scoring rules. `--apply` is required to contact remote APIs; the default
+preview is offline. The scan honours `--file-delay` (10 seconds by
+default) between files making live calls.
+
+The summary deliberately excludes captions, tokens and raw platform
+responses. Logs contain only structured counts, statuses and errors by type.
+
+## Validation
+
+```bash
+pytest -q tests/test_media_selection.py tests/test_media_workflow_cli.py
+pytest -q tests/test_marie_batch.py tests/test_marie_storyboard.py tests/test_marie_media.py
+pytest -q
+```
+
+Run real publishing tests only with an approved, non-production or
+controlled account. This feature branch is a **draft**, not approved for
+unattended publishing.
