@@ -6,7 +6,6 @@ adjacent photographs by the exact sidecar stem, never by glob prefixes.
 """
 from __future__ import annotations
 
-import errno
 import json
 import os
 from dataclasses import dataclass
@@ -42,9 +41,11 @@ def plan_published_move(source: str | Path, destination: str | Path) -> dict:
         raise PublishedMoveError("Source must be an existing non-symlink directory")
     if destination.is_symlink():
         raise PublishedMoveError("Destination may not be a symbolic link")
-    if source.resolve() == destination.resolve():
+    source_real = source.resolve()
+    destination_real = destination.resolve()
+    if source_real == destination_real:
         raise PublishedMoveError("Source and destination must differ")
-    if source in destination.parents or destination in source.parents:
+    if source_real in destination_real.parents or destination_real in source_real.parents:
         raise PublishedMoveError("Source and destination must not contain each other")
     if destination.exists() and not destination.is_dir():
         raise PublishedMoveError("Destination exists but is not a directory")
@@ -152,7 +153,7 @@ def move_published(plan: dict, *, on_event=None) -> dict:
                 moved.append((original, target))
             if on_event:
                 on_event("moved_group", processed=len(moved))
-    except (OSError, Exception) as error:
+    except Exception as error:
         rollback_failed = False
         for original, target in reversed(moved):
             try:
