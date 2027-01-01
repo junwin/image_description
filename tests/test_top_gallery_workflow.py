@@ -95,7 +95,11 @@ def test_top_gallery_apply_archives_scores_and_merges_top_four(
         "photo1.jpg", "photo2.jpg", "photo3.jpg", "photo4.jpg"]
     gallery_data = json.loads((gallery / "gallery.json").read_text())
     assert len(gallery_data) == 5
-    assert gallery_data[0]["file"] == "/assets/images/previous.jpg"
+    assert [entry["file"] for entry in gallery_data] == [
+        "/assets/images/photo4.jpg", "/assets/images/photo3.jpg",
+        "/assets/images/photo2.jpg", "/assets/images/photo1.jpg",
+        "/assets/images/previous.jpg",
+    ]
     assert len(list((tmp_path / "logs").glob("*.jsonl"))) == 1
 
 
@@ -292,3 +296,60 @@ def test_top_gallery_collision_reason_includes_filename(
     assert response["failed_stage"] == "promote"
     assert "photo0.jpg" in response["reason"]
     assert (assets / "photo0.jpg").read_bytes() == b"unrelated"
+
+
+def test_existing_gallery_entries_are_reordered_by_latest_scores(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    source.mkdir()
+    high = _photo(published, "DSC00172.jpg")
+    low = _photo(published, "DSC03165.jpg")
+    from image_description.sidecar import Sidecar
+    for image, likes in ((high, 121), (low, 48)):
+        sidecar_path = image.with_suffix(".json")
+        sidecar = Sidecar.load(str(sidecar_path))
+        sidecar.publish_history[0]["engagement"] = {
+            "likes": likes, "reposts": 0, "comments": 0,
+            "score": likes, "scanned_at": "2027-01-01T13:00:00+00:00",
+        }
+        sidecar.save(str(sidecar_path))
+    # Existing gallery is currently in the wrong order.
+    previous = [
+        {"file": "/assets/images/older.jpg", "alt": "Older"},
+        {"file": "/assets/images/DSC03165.jpg", "alt": "Old fishing description"},
+        {"file": "/assets/images/DSC00172.jpg", "alt": "Old tree description"},
+    ]
+    (gallery / "gallery.json").write_text(json.dumps(previous), encoding="utf-8")
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *a, **kw: pytest.fail("No API calls for reorder"))
+    output = _run(capsys, tmp_path, _args(
+        source, published, assets, gallery, "--top", "2", "--skip-archive",
+        "--skip-engagement", "--apply"))
+    assert output["ok"] is True
+    assert output["gallery_entries_added"] == 0
+    items = json.loads((gallery / "gallery.json").read_text(encoding="utf-8"))
+    assert [row["file"] for row in items] == [
+        "/assets/images/DSC00172.jpg",
+        "/assets/images/DSC03165.jpg",
+        "/assets/images/older.jpg",
+    ]
+    assert items[0]["alt"] == Sidecar.load(str(high.with_suffix(".json"))).image_description
+
+
+def test_ranked_gallery_merge_is_idempotent(tmp_path, capsys, monkeypatch):
+    source, published, assets, gallery = _layout(tmp_path)
+    source.mkdir()
+    for i in range(3):
+        photo = _photo(published, f"photo{i}.jpg")
+        _fake_scan(str(photo.with_suffix(".json")))
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *a, **kw: pytest.fail("No engagement refresh"))
+    args = _args(source, published, assets, gallery,
+                 "--top", "3", "--skip-archive", "--skip-engagement", "--apply")
+    first = _run(capsys, tmp_path, args)
+    first_gallery = (gallery / "gallery.json").read_bytes()
+    second = _run(capsys, tmp_path, args)
+    assert first["gallery_entries_added"] == 3
+    assert second["gallery_entries_added"] == 0
+    assert first_gallery == (gallery / "gallery.json").read_bytes()
