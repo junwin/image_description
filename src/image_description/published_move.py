@@ -66,7 +66,9 @@ def plan_published_move(source: str | Path, destination: str | Path) -> dict:
         except (OSError, ValueError) as error:
             raise PublishedMoveError("Unreadable sidecar JSON; aborting move") from error
         if not isinstance(data, dict):
-            raise PublishedMoveError("Sidecar must be a JSON object")
+            # JSON arrays such as gallery.json are not image sidecars.
+            skipped += 1
+            continue
         history = data.get("publish_history")
         if not isinstance(history, list) or not any(
             isinstance(event, dict)
