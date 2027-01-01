@@ -46,6 +46,15 @@ a second, conflicting dependency list.
 
 This project helps you generate rich, consistent metadata for your photographs using OpenAI vision models, and then export that metadata into formats you can reuse (JSON sidecars, Markdown/YAML exports, and Jekyll blog posts).
 
+## One-command media workflows (draft feature)
+
+For batch selection, storyboard-to-Reel rendering, social publishing and
+engagement processing, see [Media workflows](docs/media-workflows.md).
+After installation, run `media-workflow --help` for the new subcommands.
+Live publishing requires explicit `--approve`; previews do not publish.
+
+---
+
 ## What these tools do (overview)
 
 This repo is a small pipeline:
