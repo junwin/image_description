@@ -165,3 +165,23 @@ def test_top_gallery_asset_name_collision_blocks_site_update(
     assert outcome["failed_stage"] == "promote"
     assert (assets / "photo0.jpg").read_bytes() == b"different previous photograph"
     assert len(json.loads((gallery / "gallery.json").read_text())) == 1
+
+
+def test_top_gallery_supports_published_archive_inside_source_folder(
+    tmp_path, capsys, monkeypatch
+):
+    source, _, assets, gallery = _layout(tmp_path)
+    published = source / "published_work"
+    published.mkdir(parents=True)
+    for i in range(4):
+        _photo(source, f"photo{i}.jpg")
+    # Unrelated valid JSON in output should not block archiving.
+    (source / "gallery.json").write_text('[]', encoding="utf-8")
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", _fake_scan)
+    result = _run(capsys, tmp_path, _args(
+        source, published, assets, gallery, "--apply", "--file-delay", "0"))
+    assert result["ok"] is True
+    assert result["promoted"] == 4
+    assert result["moved_groups"] == 4
+    assert (published / "photo0.jpg").exists()
+    assert (source / "gallery.json").exists()
