@@ -176,6 +176,13 @@ def _process(args, log: WorkflowLog):
                     scored += 1
             log.event("completed", status="success", processed=len(eligible), written=scored)
             return {"processed": len(eligible), "scored": scored, "written": scored}
+        # Preview is genuinely offline. The legacy ratings dry_run still
+        # fetches live APIs, so do not call it unless --apply was requested.
+        if not args.apply:
+            log.event("completed", status="dry-run", processed=len(eligible),
+                      dry_run=True, written=0)
+            return {"processed": len(eligible), "errors": 0,
+                    "live_fetches": 0, "dry_run": True}
         errors = 0
         fetched = 0
         for path in eligible:
@@ -253,10 +260,8 @@ def main(argv=None):
                 print(json.dumps(summary, ensure_ascii=False))
                 if not summary["ok"]:
                     raise SystemExit(3)
-            except (ValueError, SelectionError, OSError, RuntimeError, SystemExit) as error:
-                if isinstance(error, SystemExit) and error.code == 3:
-                    raise
-                log.event("error", status="failed", reason=type(error).__name__)
+            except Exception as error:
+                 log.event("error", status="failed", reason=type(error).__name__)
                 print(json.dumps(log.summary(ok=False), ensure_ascii=False))
                 raise SystemExit(2) from None
     except OSError:
