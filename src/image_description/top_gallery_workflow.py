@@ -34,7 +34,8 @@ def run_top_gallery(
     assets: str | Path, gallery: str | Path, log,
     top: int = 4, apply: bool = False, merge: bool = True,
     file_delay: float = 10.0, refresh: bool = False,
-    skip_engagement: bool = False, raw: bool = False,
+    skip_engagement: bool = False, skip_archive: bool = False,
+    raw: bool = False,
     url_prefix: str = "/assets/images",
 ) -> dict:
     """One compact result; each stage logs progress and fails closed.
@@ -62,10 +63,19 @@ def run_top_gallery(
     if assets.parent.parent.resolve() != gallery.parent.resolve():
         # Require both destinations to be children of the same site checkout.
         raise TopGalleryError("preflight", "Website asset and gallery paths must share a checkout parent")
-    try:
-        plan = plan_published_move(source, published)
-    except (ValueError, OSError) as error:
-        raise TopGalleryError("archive", "Published-file move preflight failed") from error
+    if skip_archive:
+        # Re-ranking an already-published collection must not depend on
+        # unrelated/orphaned JSON sidecars still present in output.
+        if not published.is_dir():
+            raise TopGalleryError("archive", "Published folder does not exist")
+        plan = {"published": 0, "files": 0, "skipped": 0}
+    else:
+        try:
+            plan = plan_published_move(source, published)
+        except (ValueError, OSError) as error:
+            raise TopGalleryError(
+                "archive", f"Published-file move preflight failed: {error}"
+            ) from error
 
     published_sidecars = (ratings_cli.iter_sidecar_paths(str(published))
                           if published.exists() else [])
@@ -92,10 +102,15 @@ def run_top_gallery(
         return result
 
     _stage(log, "archive", count=plan["published"])
-    try:
-        archive = move_published(plan)
-    except (ValueError, OSError) as error:
-        raise TopGalleryError("archive", "Archive move failed; inspect source/destination") from error
+    if skip_archive:
+        archive = {"moved": 0, "files_moved": 0, "skipped": 0}
+    else:
+        try:
+            archive = move_published(plan)
+        except (ValueError, OSError) as error:
+            raise TopGalleryError(
+                "archive", f"Archive move failed: {error}"
+            ) from error
     _end(log, "archive", count=archive["moved"])
 
     paths = ratings_cli.iter_sidecar_paths(str(published))
