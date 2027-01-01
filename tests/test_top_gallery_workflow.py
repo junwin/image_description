@@ -147,3 +147,21 @@ def test_top_gallery_resume_without_refetch(tmp_path, capsys, monkeypatch):
     assert result["promoted"] == 4
     assert result["moved_groups"] == 0
     assert (gallery / "gallery.json").is_file()
+
+
+def test_top_gallery_asset_name_collision_blocks_site_update(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    _photo(source, "photo0.jpg")
+    (assets / "photo0.jpg").write_bytes(b"different previous photograph")
+    monkeypatch.setattr(ratings_cli, "scan_sidecar", _fake_scan)
+    cmd = _args(source, published, assets, gallery,
+                "--top", "1", "--apply", "--file-delay", "0")
+    with pytest.raises(SystemExit) as exit_info:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"), *cmd])
+    assert exit_info.value.code == 2
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["failed_stage"] == "promote"
+    assert (assets / "photo0.jpg").read_bytes() == b"different previous photograph"
+    assert len(json.loads((gallery / "gallery.json").read_text())) == 1
