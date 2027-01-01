@@ -49,8 +49,9 @@ This project helps you generate rich, consistent metadata for your photographs u
 ## One-command media workflows (draft feature)
 
 For batch selection, storyboard-to-Reel rendering, social publishing,
-engagement processing and moving published image/sidecar groups between folders,
-see [Media workflows](docs/media-workflows.md).
+engagement processing, moving published sidecar/image groups and the
+**one-command top-four website promotion**, see
+[Media workflows](docs/media-workflows.md).
 After installation, run `media-workflow --help` for the new subcommands.
 Live publishing requires explicit `--approve`; previews do not publish.
 
