@@ -185,3 +185,48 @@ def test_top_gallery_supports_published_archive_inside_source_folder(
     assert result["moved_groups"] == 4
     assert (published / "photo0.jpg").exists()
     assert (source / "gallery.json").exists()
+
+
+def test_skip_archive_reranks_existing_published_without_touching_orphan(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    for i in range(4):
+        photo = _photo(published, f"photo{i}.jpg")
+        _fake_scan(str(photo.with_suffix(".json")))
+    source.mkdir()
+    # This sidecar is published but its original image is missing.
+    # It must not prevent a deliberate rerank of the existing archive.
+    (source / "orphan.json").write_text(json.dumps({
+        "publish_history": [{"platform": "mastodon", "post_id": "orphan"}]
+    }))
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *a, **kw: pytest.fail("unexpected API fetch"))
+    result = _run(capsys, tmp_path, _args(
+        source, published, assets, gallery,
+        "--apply", "--top", "4", "--skip-archive", "--skip-engagement"))
+    assert result["ok"] is True
+    assert result["moved_groups"] == 0
+    assert result["promoted"] == 4
+    assert (source / "orphan.json").is_file()
+
+
+def test_archive_error_includes_filename_without_running_engagement(
+    tmp_path, capsys, monkeypatch
+):
+    source, published, assets, gallery = _layout(tmp_path)
+    _photo(source, "orphan.jpg")
+    (source / "orphan.jpg").unlink()
+    monkeypatch.setattr(ratings_cli, "scan_sidecar",
+                        lambda *a, **kw: pytest.fail("unexpected API fetch"))
+    with pytest.raises(SystemExit) as exc:
+        media_workflow_cli.main([
+            "--log-dir", str(tmp_path / "logs"),
+            *_args(source, published, assets, gallery, "--apply")
+        ])
+    assert exc.value.code == 2
+    data = json.loads(capsys.readouterr().out)
+    assert data["failed_stage"] == "archive"
+    assert "orphan.json" in data["reason"]
+    assert "no adjacent" in data["reason"]
+    assert not published.exists()
