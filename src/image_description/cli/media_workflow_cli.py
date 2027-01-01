@@ -12,6 +12,7 @@ import io
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from image_description.media_selection import (
@@ -20,6 +21,11 @@ from image_description.media_selection import (
 from image_description.workflow_log import WorkflowLog
 
 DEFAULT_LOG_DIR = Path.home() / ".local" / "state" / "image_description" / "workflows"
+
+
+class PublishOutcomeUncertain(RuntimeError):
+    """Remote publish may have succeeded before sidecar confirmation failed."""
+
 
 
 def _publish_one(platform: str, image: Path):
@@ -155,8 +161,10 @@ def _process(args, log: WorkflowLog):
                 # Guard against a publisher returning without recording the post.
                 _, now_published = _check_post(sidecar, args.platform)
                 if not now_published:
-                    raise RuntimeError("Post outcome unconfirmed in sidecar; stop before retry")
+                    raise PublishOutcomeUncertain(
+                        "Post outcome unconfirmed; inspect the platform before retrying")
                 published += 1
+                log.event("published", processed=published, written=published)
             log.event("completed", status="success", processed=published,
                       skipped=len(skipped), written=published)
             return {"platform": args.platform, "published": published,
@@ -185,7 +193,7 @@ def _process(args, log: WorkflowLog):
                     "live_fetches": 0, "dry_run": True}
         errors = 0
         fetched = 0
-        for path in eligible:
+        for index, path in enumerate(eligible):
             result = ratings_cli.scan_sidecar(
                 path, platforms=args.platforms.split(",") if args.platforms else None,
                 dry_run=not args.apply, refresh=args.refresh,
@@ -193,6 +201,8 @@ def _process(args, log: WorkflowLog):
                 older_post_probability=ratings_cli.OLDER_POST_PROBABILITY)
             errors += len(result.get("errors", []))
             fetched += result.get("live_fetches", 0)
+            if args.file_delay > 0 and result.get("live_fetches", 0) and index < len(eligible) - 1:
+                time.sleep(args.file_delay)
         log.event("completed", status="partial" if errors else "success",
                   processed=len(eligible), written=len(eligible) if args.apply else 0,
                   skipped=errors, dry_run=not args.apply)
@@ -245,8 +255,12 @@ def main(argv=None):
                               help="Persist refreshed engagement (default dry-run)")
             item.add_argument("--platforms", default=None)
             item.add_argument("--refresh", action="store_true")
+            item.add_argument("--file-delay", type=float, default=10.0,
+                              help="Pause between sidecars that make API calls")
 
     args = parser.parse_args(argv)
+    if args.action == "engagement-scan" and args.file_delay < 0:
+        parser.error("--file-delay must be non-negative")
     try:
         with WorkflowLog(args.action.replace("-", "_"), args.log_dir) as log:
             try:
@@ -266,7 +280,11 @@ def main(argv=None):
                 raise
             except Exception as error:
                 log.event("error", status="failed", reason=type(error).__name__)
-                print(json.dumps(log.summary(ok=False), ensure_ascii=False))
+                result = log.summary(ok=False)
+                if isinstance(error, PublishOutcomeUncertain):
+                    result["outcome_uncertain"] = True
+                    result["message"] = "Inspect remote platform before retrying"
+                print(json.dumps(result, ensure_ascii=False))
                 raise SystemExit(2) from None
     except OSError:
         raise SystemExit(2) from None
