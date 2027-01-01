@@ -5,7 +5,6 @@ to the local junwin.github.io checkout, and only on explicit --apply.
 """
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 
@@ -59,7 +58,7 @@ def run_top_gallery(
         raise TopGalleryError("preflight", "Published folder parent does not exist")
     if not assets.is_dir() or not gallery.is_dir():
         raise TopGalleryError("preflight", "Website assets/gallery folders must already exist")
-    if not (assets / "..").resolve() == (gallery / "..").resolve():
+    if assets.parent.parent.resolve() != gallery.parent.resolve():
         # Require both destinations to be children of the same site checkout.
         raise TopGalleryError("preflight", "Website asset and gallery paths must share a checkout parent")
     try:
