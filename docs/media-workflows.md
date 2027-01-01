@@ -193,6 +193,31 @@ media-workflow top-gallery \
   --apply
 ```
 
+### Re-ranking an existing published folder
+
+If you only want to change the number of images shown (for example, Top 4
+to Top 50) **without moving anything from output**, skip archive as well as
+the engagement scan when the saved statistics are suitable:
+
+```bash
+media-workflow top-gallery \
+  --source /home/junwin/pishare/photography/work/2026/output \
+  --published /home/junwin/pishare/photography/work/2026/output/published_work \
+  --top 50 --skip-archive --skip-engagement --apply
+```
+
+This recalculates local scores and promotes the selection without any social
+API requests or archive preflight. In particular, an unrelated published
+sidecar missing its image in the **source** folder cannot block a rerank.
+Use without `--skip-engagement` to check per-platform 12-hour freshness
+and fetch only eligible stale statistics.
+
+An archive failure now returns a bounded, actionable `reason` in the compact
+JSON response. Example: `Published sidecar has no adjacent JPG/PNG image:
+photo.json`. Do not change original sidecar metadata merely to bypass the
+validation; inspect that specific file or use `--skip-archive` when archiving
+is intentionally unnecessary.
+
 Optional: `--top 4` (default), `--assets DIR`, `--gallery DIR`,
 `--replace-gallery` (explicit destructive replacement instead of merging),
 `--raw`, `--refresh`, `--file-delay 10`, and
