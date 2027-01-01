@@ -45,8 +45,10 @@ def plan_published_move(source: str | Path, destination: str | Path) -> dict:
     destination_real = destination.resolve()
     if source_real == destination_real:
         raise PublishedMoveError("Source and destination must differ")
-    if source_real in destination_real.parents or destination_real in source_real.parents:
-        raise PublishedMoveError("Source and destination must not contain each other")
+    # A normal use case is output/ -> output/published_work/:
+    # only direct files from output are inspected, never the nested directory.
+    if destination_real in source_real.parents:
+        raise PublishedMoveError("Source must not be nested inside the destination")
     if destination.exists() and not destination.is_dir():
         raise PublishedMoveError("Destination exists but is not a directory")
     if not destination.exists() and not destination.parent.is_dir():
