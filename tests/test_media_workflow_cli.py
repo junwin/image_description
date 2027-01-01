@@ -151,3 +151,22 @@ def test_reel_single_invocation_preserves_storyboard_order(tmp_path, capsys, mon
     assert info["images_rendered"] == 1
     assert info["image_order"] == ["002-two.jpg"]
     assert "--render-log" in commands[0]
+
+
+def test_failed_live_publisher_is_uncertain_and_does_not_retry(tmp_path, capsys, monkeypatch):
+    manifest, _ = _selection(tmp_path)
+    calls = []
+    def broken(*args):
+        calls.append(args)
+        raise RuntimeError("network may have accepted post")
+    monkeypatch.setattr(media_workflow_cli, "_publish_one", broken)
+    with pytest.raises(SystemExit) as error:
+        media_workflow_cli.main(["--log-dir", str(tmp_path / "logs"),
+                                 "publish", "--manifest", str(manifest),
+                                 "--platform", "mastodon", "--approve"])
+    assert error.value.code == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] is False
+    assert result["outcome_uncertain"] is True
+    assert "network may have accepted" not in str(result)
+    assert len(calls) == 1
