@@ -276,8 +276,12 @@ def main(argv=None):
                     print(json.dumps(summary, ensure_ascii=False))
                     raise SystemExit(3)
                 print(json.dumps(summary, ensure_ascii=False))
-            except SystemExit:
-                raise
+            except SystemExit as error:
+                if error.code == 3:
+                    raise
+                log.event("error", status="failed", reason="SubcommandExit")
+                print(json.dumps(log.summary(ok=False), ensure_ascii=False))
+                raise SystemExit(2) from None
             except Exception as error:
                 log.event("error", status="failed", reason=type(error).__name__)
                 result = log.summary(ok=False)
