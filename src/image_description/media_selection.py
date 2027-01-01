@@ -110,6 +110,8 @@ def create_selection(
         key = _rel(root, image)
         if key in seen:
             return
+        if sidecar and _image_for_sidecar(root, sidecar, _metadata(sidecar)) != image:
+            raise SelectionError("Image and sidecar identities disagree")
         seen.add(key)
         entries.append({"image": key, "sidecar": _rel(root, sidecar) if sidecar else None})
 
@@ -167,8 +169,8 @@ def create_selection(
             temp = Path(stream.name)
             json.dump(result, stream, indent=2, ensure_ascii=False)
             stream.write("\n")
-        with destination.open("x", encoding="utf-8") as target:
-            target.write(temp.read_text(encoding="utf-8"))
+        # Atomically create the manifest without replacing an existing file.
+        os.link(temp, destination)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
