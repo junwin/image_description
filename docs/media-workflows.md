@@ -198,6 +198,32 @@ Optional: `--top 4` (default), `--assets DIR`, `--gallery DIR`,
 `--raw`, `--refresh`, `--file-delay 10`, and
 `--skip-engagement` (resume after engagement has **already been updated**).
 
+### Reusing statistics when changing the top count
+
+Engagement freshness is checked **independently for every platform post**
+using the `publish_history[].engagement.scanned_at` timestamp. The default
+cache window is **12 hours**. A scan within that window reuses the stored
+statistics, rather than requesting the platform again; stale or missing
+statistics are fetched as required. Existing older-post sampling still
+applies once a cache is stale. The `--refresh` flag overrides freshness
+and sampling.
+
+For example, after a Top 4 update, choose a Top 50 using the same command:
+
+```bash
+media-workflow top-gallery \
+  --source /home/junwin/pishare/photography/work/2026/output \
+  --published /home/junwin/pishare/photography/work/2026/output/published_work \
+  --top 50 --apply
+```
+
+If all posts were successfully scanned within 12 hours, this requires
+**no additional social API requests**. If some are stale, only those
+eligible posts are fetched. Use `--skip-engagement` to deliberately
+bypass all social API checks and score the already-stored data regardless
+of age. The existing gallery is merged by default; `--replace-gallery`
+requires explicit selection.
+
 If engagement fails for any post, **the website is left unchanged**; previously
 completed archive and sidecar writes may remain. The returned compact
 `ok=false` result includes `failed_stage`, and structured logs show the
