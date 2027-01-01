@@ -1,0 +1,267 @@
+"""Agent-facing one-call media workflows with compact stdout and JSONL audit.
+
+Reuses existing Reel, publisher and engagement implementations. A default
+dry run never contacts a social platform. External publishing requires
+--approve and preflight of all selected sidecars.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import sys
+from pathlib import Path
+
+from image_description.media_selection import (
+    SelectionError, create_selection, read_selection,
+)
+from image_description.workflow_log import WorkflowLog
+
+DEFAULT_LOG_DIR = Path.home() / ".local" / "state" / "image_description" / "workflows"
+
+
+def _publish_one(platform: str, image: Path):
+    """Dispatch a single already-approved image to the existing publisher."""
+    if platform == "mastodon":
+        from image_description.cli import mastodon_cli
+        mastodon_cli.cmd_post(str(image))
+    elif platform == "facebook":
+        from image_description.cli import facebook_cli
+        facebook_cli.cmd_post(str(image))
+    elif platform == "bluesky":
+        from image_description.cli import bluesky_cli
+        bluesky_cli.cmd_post(str(image))
+    elif platform == "pixelfed":
+        from image_description.cli import pixelfed_cli
+        pixelfed_cli.cmd_post(str(image))
+    elif platform == "tumblr":
+        from image_description.cli import tumblr_cli
+        tumblr_cli.cmd_post(str(image))
+    else:
+        raise ValueError("Unsupported publishing platform")
+
+
+def _check_post(sidecar, platform):
+    from image_description.sidecar import Sidecar
+    obj = Sidecar.load(str(sidecar))
+    already = any(str(event.get("platform", "")).lower() == platform
+                  for event in obj.publish_history)
+    return obj.can_publish, already
+
+
+def _process(args, log: WorkflowLog):
+    operation = args.action
+    if operation == "batch-create":
+        selection = create_selection(
+            args.root, args.output, images=args.image, sidecars=args.sidecar,
+            hashtags=args.hashtag, agent_selection=args.agent_selection)
+        count = len(selection["images"])
+        log.event("completed", status="success", processed=count, written=1)
+        return {"count": count, "batch": selection["id"],
+                "manifest": str(Path(args.output).resolve()), "written": 1}
+
+    if operation == "batch-show":
+        _, pairs = read_selection(args.manifest)
+        return {"count": len(pairs), "images": [
+            {"image": str(image), "has_sidecar": sidecar is not None}
+            for image, sidecar in pairs]}
+
+    if operation == "reel":
+        from image_description.cli.marie_batch_cli import main as batch_main, images_in
+        from image_description.marie_workspace import batch_paths
+        from image_description.marie_storyboard import (
+            read_storyboard, validate_storyboard,
+        )
+        from image_description.cli.marie_video_cli import measured_duration
+        paths = batch_paths(args.batch, args.workspace)
+        if not paths.incoming.is_dir():
+            raise ValueError("Original batch not found")
+        if paths.reel_video.exists() and not args.overwrite:
+            raise ValueError("Reel already exists; pass --overwrite to replace")
+        originals = images_in(paths.incoming)
+        if not originals:
+            raise ValueError("No original images in batch")
+        if not paths.reel_images.is_dir():
+            # Prepare missing Reel media as part of this one invocation.
+            batch_main(["--workspace", str(paths.workspace), "--batch", args.batch,
+                        "resize", "--format", "reel", "--fit", args.fit])
+        prepared = [p for p in paths.reel_images.iterdir()
+                    if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}]
+        if len(prepared) != len(originals):
+            raise ValueError("Prepared image count does not match original batch")
+        if args.require_storyboard and not paths.storyboard.is_file():
+            raise ValueError("Storyboard required but no saved manifest exists")
+        if paths.storyboard.is_file():
+            board = read_storyboard(paths.storyboard, paths.reel_images, args.batch)
+            selected = validate_storyboard(board, paths.reel_images, args.batch)
+        else:
+            selected = sorted(prepared, key=lambda p: p.name.casefold())
+        if not selected:
+            raise ValueError("Empty selection")
+        cmd = ["--workspace", str(paths.workspace), "--batch", args.batch,
+               "reel", "--seconds-per-image", str(args.seconds_per_image),
+               "--movement", args.movement, "--fade", str(args.fade),
+               "--render-log", str(log.path.with_suffix(".ffmpeg.log"))]
+        if args.seconds is not None:
+            cmd += ["--seconds", str(args.seconds)]
+        if args.overwrite:
+            cmd.append("--overwrite")
+        log.event("rendering", count=len(selected))
+        # Suppress intermediary CLI output from the agent-facing JSON stdout.
+        batch_main(cmd)
+        duration = measured_duration(paths.reel_video)
+        expected = (args.seconds if args.seconds is not None
+                    else len(selected) * args.seconds_per_image)
+        if abs(duration - expected) > max(0.3, 2 / 30):
+            raise ValueError("Rendered Reel duration differs from requested duration")
+        log.event("completed", status="success", processed=len(selected), written=1,
+                  duration_seconds=duration)
+        return {"batch": args.batch, "images_rendered": len(selected),
+                "image_order": [p.name for p in selected],
+                "duration_seconds": round(duration, 3),
+                "output": str(paths.reel_video), "written": 1}
+
+    if operation in {"publish", "engagement-scan", "engagement-score"}:
+        _, pairs = read_selection(args.manifest)
+        if operation == "publish":
+            if any(sidecar is None for _, sidecar in pairs):
+                raise ValueError("All selected photographs need sidecars to publish")
+            skipped = []
+            ready = []
+            for image, sidecar in pairs:
+                can_publish, previous = _check_post(sidecar, args.platform)
+                if previous:
+                    skipped.append(image)
+                elif not can_publish:
+                    raise ValueError("A selected sidecar is not approved for publishing")
+                else:
+                    ready.append((image, sidecar))
+            # Preflight all photos before any external side effect.
+            if not args.approve:
+                log.event("completed", status="dry-run", processed=len(ready),
+                          skipped=len(skipped), dry_run=True)
+                return {"platform": args.platform, "ready": len(ready),
+                        "skipped": len(skipped), "published": 0, "dry_run": True}
+            published = 0
+            for image, sidecar in ready:
+                # Recheck each sidecar: previous successful step may change state.
+                permitted, already = _check_post(sidecar, args.platform)
+                if not permitted or already:
+                    raise ValueError("Publishing status changed during execution")
+                log.event("publishing", processed=published)
+                _publish_one(args.platform, image)
+                # Guard against a publisher returning without recording the post.
+                _, now_published = _check_post(sidecar, args.platform)
+                if not now_published:
+                    raise RuntimeError("Post outcome unconfirmed in sidecar; stop before retry")
+                published += 1
+            log.event("completed", status="success", processed=published,
+                      skipped=len(skipped), written=published)
+            return {"platform": args.platform, "published": published,
+                    "skipped": len(skipped), "dry_run": False, "written": published}
+        from image_description.cli import ratings_cli
+        from image_description.sidecar import Sidecar
+        eligible = [str(sidecar) for _, sidecar in pairs if sidecar]
+        if len(set(eligible)) != len(eligible):
+            raise ValueError("Duplicate sidecar in selection")
+        if operation == "engagement-score":
+            scored = 0
+            for path in eligible:
+                sidecar = Sidecar.load(path)
+                result = ratings_cli.compute_scores(sidecar)
+                if result["platforms_published"] > 0:
+                    sidecar.save(path)
+                    scored += 1
+            log.event("completed", status="success", processed=len(eligible), written=scored)
+            return {"processed": len(eligible), "scored": scored, "written": scored}
+        errors = 0
+        fetched = 0
+        for path in eligible:
+            result = ratings_cli.scan_sidecar(
+                path, platforms=args.platforms.split(",") if args.platforms else None,
+                dry_run=not args.apply, refresh=args.refresh,
+                older_than_weeks=ratings_cli.OLDER_THAN_WEEKS,
+                older_post_probability=ratings_cli.OLDER_POST_PROBABILITY)
+            errors += len(result.get("errors", []))
+            fetched += result.get("live_fetches", 0)
+        log.event("completed", status="partial" if errors else "success",
+                  processed=len(eligible), written=len(eligible) if args.apply else 0,
+                  skipped=errors, dry_run=not args.apply)
+        return {"processed": len(eligible), "errors": errors,
+                "live_fetches": fetched, "dry_run": not args.apply,
+                "partial": bool(errors)}
+    raise ValueError("Unknown workflow action")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--log-dir", type=Path, default=DEFAULT_LOG_DIR,
+                        help="Private JSONL workflow logs (default ~/.local/state/image_description/workflows)")
+    sub = parser.add_subparsers(dest="action", required=True)
+
+    create = sub.add_parser("batch-create", help="Create reference-only media batch")
+    create.add_argument("--root", required=True, type=Path)
+    create.add_argument("--output", required=True, type=Path)
+    create.add_argument("--image", action="append", default=[], help="Root-relative image (repeatable)")
+    create.add_argument("--sidecar", action="append", default=[], help="Root-relative sidecar JSON")
+    create.add_argument("--hashtag", action="append", default=[], help="Required hashtag")
+    create.add_argument("--agent-selection", type=Path, help="JSON array of agent-selected relative images or pairs")
+
+    show = sub.add_parser("batch-show", help="Validate and inspect frozen batch")
+    show.add_argument("manifest", type=Path)
+
+    reel = sub.add_parser("reel", help="Prepare, validate and render saved storyboard Reel")
+    reel.add_argument("--batch", required=True)
+    reel.add_argument("--workspace", type=Path)
+    reel.add_argument("--fit", choices=["contain-blur", "contain", "cover"], default="contain-blur")
+    reel.add_argument("--require-storyboard", action="store_true")
+    reel.add_argument("--seconds-per-image", type=float, default=2.0)
+    reel.add_argument("--seconds", type=float)
+    reel.add_argument("--fade", type=float, default=0.4)
+    reel.add_argument("--movement", choices=["zoom", "zoom-out", "none"], default="zoom")
+    reel.add_argument("--overwrite", action="store_true")
+
+    publish = sub.add_parser("publish", help="Preflight or publish selection to one platform")
+    publish.add_argument("--manifest", required=True, type=Path)
+    publish.add_argument("--platform", required=True,
+                         choices=["mastodon", "facebook", "bluesky", "pixelfed", "tumblr"])
+    publish.add_argument("--approve", action="store_true",
+                         help="Explicitly authorise external publishing (default dry-run)")
+
+    for name in ("engagement-scan", "engagement-score"):
+        item = sub.add_parser(name, help="Run ratings over selected sidecars")
+        item.add_argument("--manifest", required=True, type=Path)
+        if name == "engagement-scan":
+            item.add_argument("--apply", action="store_true",
+                              help="Persist refreshed engagement (default dry-run)")
+            item.add_argument("--platforms", default=None)
+            item.add_argument("--refresh", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        with WorkflowLog(args.action.replace("-", "_"), args.log_dir) as log:
+            try:
+                # Preserve a single JSON stdout line regardless of underlying
+                # CLI progress; never send captions/FFmpeg output to the agent.
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    details = _process(args, log)
+                summary = {"ok": not details.get("partial", False),
+                           "operation": args.action, "run_id": log.run_id,
+                           "log_path": str(log.path), **details}
+                print(json.dumps(summary, ensure_ascii=False))
+                if not summary["ok"]:
+                    raise SystemExit(3)
+            except (ValueError, SelectionError, OSError, RuntimeError, SystemExit) as error:
+                if isinstance(error, SystemExit) and error.code == 3:
+                    raise
+                log.event("error", status="failed", reason=type(error).__name__)
+                print(json.dumps(log.summary(ok=False), ensure_ascii=False))
+                raise SystemExit(2) from None
+    except OSError:
+        raise SystemExit(2) from None
+
+
+if __name__ == "__main__":
+    main()
