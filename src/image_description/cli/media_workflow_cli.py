@@ -130,7 +130,18 @@ def _process(args, log: WorkflowLog):
                 "output": str(paths.reel_video), "written": 1}
 
     if operation in {"publish", "engagement-scan", "engagement-score"}:
-        _, pairs = read_selection(args.manifest)
+        from image_description.cli import ratings_cli
+        if operation == "publish" or args.manifest is not None:
+            _, pairs = read_selection(args.manifest)
+            eligible = [str(sidecar) for _, sidecar in pairs if sidecar]
+        else:
+            # Engagement is sidecar-centric. Do not manufacture a media batch
+            # or require a matching photo merely to refresh publish_history.
+            folder = args.folder.expanduser().resolve(strict=True)
+            if not folder.is_dir():
+                raise ValueError("Engagement folder must be a directory")
+            eligible = ratings_cli.iter_sidecar_paths(str(folder))
+            pairs = []
         if operation == "publish":
             if any(sidecar is None for _, sidecar in pairs):
                 raise ValueError("All selected photographs need sidecars to publish")
@@ -176,9 +187,9 @@ def _process(args, log: WorkflowLog):
                       skipped=len(skipped), written=published)
             return {"platform": args.platform, "published": published,
                     "skipped": len(skipped), "dry_run": False, "written": published}
-        from image_description.cli import ratings_cli
         from image_description.sidecar import Sidecar
-        eligible = [str(sidecar) for _, sidecar in pairs if sidecar]
+        if not eligible:
+            raise ValueError("No sidecars with publish_history found in selected source")
         if len(set(eligible)) != len(eligible):
             raise ValueError("Duplicate sidecar in selection")
         if operation == "engagement-score":
@@ -256,7 +267,11 @@ def main(argv=None):
 
     for name in ("engagement-scan", "engagement-score"):
         item = sub.add_parser(name, help="Run ratings over selected sidecars")
-        item.add_argument("--manifest", required=True, type=Path)
+        source = item.add_mutually_exclusive_group(required=True)
+        source.add_argument("--folder", type=Path,
+                            help="Scan sidecars directly from a directory (recursive); no batch required")
+        source.add_argument("--manifest", type=Path,
+                            help="Use an existing reference-only selection manifest")
         if name == "engagement-scan":
             item.add_argument("--apply", action="store_true",
                               help="Persist refreshed engagement (default dry-run)")
