@@ -399,8 +399,10 @@ def main(argv=None):
                     result["failed_stage"] = error.stage
                     # Bounded, explicit validation reason; never return traceback
                     # or raw API diagnostics in the compact agent result.
-                    if error.stage == "archive":
-                        result["reason"] = str(error)[:400]
+                    if error.stage in {"archive", "promote"}:
+                        # Top-gallery validation errors are curated and safe
+                        # to return as a bounded diagnostic.
+                        result["reason"] = str(error)[:500]
                 if isinstance(error, PublishOutcomeUncertain):
                     result["outcome_uncertain"] = True
                     result["message"] = "Inspect remote platform before retrying"
