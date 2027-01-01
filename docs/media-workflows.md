@@ -268,7 +268,11 @@ assets and includes the conflicting filename in the reason. The workflow
 
 For a Top 4 -> Top 50 rerank, use `--skip-archive --skip-engagement` to
 reuse existing sidecars and scores. Existing gallery merging is still the
-default, so `--replace-gallery` is necessary if the website should show
+default. On every run the newly selected Top N are written **first, in
+descending engagement score order**, and any historical gallery entries not
+in that selection follow in their previous relative order. Existing selected
+entries are updated (including alt text) rather than remaining at older
+positions. Thus `--replace-gallery` is necessary if the website should show
 **exactly** the selected Top N rather than retain earlier selections.
 
 If engagement fails for any post, **the website is left unchanged**; previously
