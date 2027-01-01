@@ -59,6 +59,28 @@ def _check_post(sidecar, platform):
 
 def _process(args, log: WorkflowLog):
     operation = args.action
+    if operation == "move-published":
+        from image_description.published_move import (
+            plan_published_move, move_published,
+        )
+        plan = plan_published_move(args.source, args.destination)
+        if not args.apply:
+            log.event("completed", status="dry-run", processed=plan["published"],
+                      skipped=plan["skipped"], dry_run=True, written=0)
+            return {"dry_run": True, "published_groups": plan["published"],
+                    "skipped_sidecars": plan["skipped"], "files_to_move": plan["files"],
+                    "source": str(plan["source"]),
+                    "destination": str(plan["destination"])}
+        summary = move_published(plan, on_event=lambda name, **values:
+                                 log.event(name, **values))
+        log.event("completed", status="success", processed=summary["moved"],
+                  skipped=summary["skipped"], written=summary["files_moved"])
+        return {"dry_run": False, "published_groups": summary["moved"],
+                "skipped_sidecars": summary["skipped"],
+                "files_moved": summary["files_moved"],
+                "source": str(plan["source"]),
+                "destination": str(plan["destination"])}
+    
     if operation == "batch-create":
         selection = create_selection(
             args.root, args.output, images=args.image, sidecars=args.sidecar,
@@ -247,6 +269,13 @@ def main(argv=None):
     parser.add_argument("--log-dir", type=Path, default=DEFAULT_LOG_DIR,
                         help="Private JSONL workflow logs (default ~/.local/state/image_description/workflows)")
     sub = parser.add_subparsers(dest="action", required=True)
+
+    move = sub.add_parser("move-published",
+                          help="Preview or move published sidecars with adjacent JPG/PNG files")
+    move.add_argument("--source", required=True, type=Path, help="Source folder A")
+    move.add_argument("--destination", required=True, type=Path, help="Destination folder B")
+    move.add_argument("--apply", action="store_true",
+                      help="Move files after preflight (default dry-run)")
 
     create = sub.add_parser("batch-create", help="Create reference-only media batch")
     create.add_argument("--root", required=True, type=Path)
