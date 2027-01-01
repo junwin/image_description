@@ -257,11 +257,15 @@ def main(argv=None):
                 summary = {"ok": not details.get("partial", False),
                            "operation": args.action, "run_id": log.run_id,
                            "log_path": str(log.path), **details}
-                print(json.dumps(summary, ensure_ascii=False))
                 if not summary["ok"]:
+                    log.event("error", status="partial", reason="PartialFailure")
+                    print(json.dumps(summary, ensure_ascii=False))
                     raise SystemExit(3)
+                print(json.dumps(summary, ensure_ascii=False))
+            except SystemExit:
+                raise
             except Exception as error:
-                 log.event("error", status="failed", reason=type(error).__name__)
+                log.event("error", status="failed", reason=type(error).__name__)
                 print(json.dumps(log.summary(ok=False), ensure_ascii=False))
                 raise SystemExit(2) from None
     except OSError:
