@@ -119,6 +119,45 @@ default) between files making live calls.
 The summary deliberately excludes captions, tokens and raw platform
 responses. Logs contain only structured counts, statuses and errors by type.
 
+## F. Move published photographs and sidecars between folders
+
+This operation is designed for tidying completed work: move files that have
+a valid `publish_history` event (`platform` and `post_id`) from folder A
+to folder B, keeping each image alongside its JSON sidecar. It is
+**independent of batch creation** and does not call social APIs.
+
+```bash
+# Safe preview, no files moved:
+media-workflow move-published \
+    --source /path/to/folder-A --destination /path/to/folder-B
+
+# Move after checking the preview:
+media-workflow move-published \
+    --source /path/to/folder-A --destination /path/to/folder-B --apply
+```
+
+The command scans **direct children** of the source only. It moves published
+`<stem>.json` with adjacent `<stem>.jpg`, `<stem>.jpeg` and/or
+`<stem>.png` files; if present, `<stem>.social.json` moves too.
+Unpublished sidecars and their images remain untouched. Publication status
+comes from `publish_history`, not from `can_publish=false`.
+
+Safety rules:
+- Preview is default. `--apply` must be supplied for actual moves.
+- Check all groups before moving; abort on a missing published image,
+  ambiguous filenames, symlinks, unreadable JSON or destination conflicts.
+- Do not overwrite destination files. The move requires both folders on the
+  **same filesystem**, using filesystem hardlink+unlink operations.
+- On a runtime error, attempt to restore already moved files; if restoration
+  is incomplete, stop and inspect both folders instead of retrying blindly.
+- Preserve sidecar JSON bytes, publishing history, filenames and originals.
+  Existing `image_relative_path` fields are **not rewritten**; if an external
+  consumer relies on their old directory references, update them through a
+  separately reviewed metadata-migration workflow.
+- One compact JSON result on stdout and an owner-only structured JSONL log.
+  This is a multi-file move, not a single atomic filesystem transaction;
+  avoid simultaneous writers to source/destination.
+
 ## Validation
 
 ```bash
