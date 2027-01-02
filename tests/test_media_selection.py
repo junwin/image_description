@@ -187,3 +187,37 @@ def test_batch_creation_rejects_ambiguous_candidate_arguments(tmp_path):
         create_selection(root, tmp_path / "bad3.json", ready=True, seed=5)
     with pytest.raises(SelectionError, match="positive"):
         create_selection(root, tmp_path / "bad4.json", ready=True, random_count=0)
+
+
+def test_cli_batch_create_and_revise_preserve_order(tmp_path, capsys):
+    from image_description.cli import media_workflow_cli
+    root = tmp_path / "photos"
+    _photo(root, "one.jpg")
+    _photo(root, "two.jpg")
+    _photo(root, "three.jpg")
+    original = tmp_path / "original.json"
+    media_workflow_cli.main([
+        "--log-dir", str(tmp_path / "logs"),
+        "batch-create", "--root", str(root), "--ready", "--unpublished",
+        "--random", "3", "--seed", "11", "--output", str(original),
+    ])
+    created = json.loads(capsys.readouterr().out)
+    assert created["ok"] is True
+    assert created["count"] == 3
+    listed = [entry["image"] for entry in json.loads(original.read_text())["images"]]
+    selection = tmp_path / "selected.json"
+    selection.write_text(json.dumps(list(reversed(listed[:2]))))
+    revised_path = tmp_path / "revision.json"
+    media_workflow_cli.main([
+        "--log-dir", str(tmp_path / "logs"), "batch-revise",
+        "--manifest", str(original),
+        "--selection", str(selection),
+        "--output", str(revised_path),
+    ])
+    revised = json.loads(capsys.readouterr().out)
+    assert revised["ok"] is True
+    assert revised["count"] == 2
+    assert [image.name for image, _ in read_selection(revised_path)[1]] == [
+        name for name in reversed(listed[:2])
+    ]
+    assert revised["parent_batch"] == created["batch"]
