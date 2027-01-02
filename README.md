@@ -1,6 +1,61 @@
 # Image Description Tools
 
+## Install and verify (Linux/macOS)
+
+**Python 3.11 or newer is required.** From a fresh clone:
+
+```bash
+cd image_description   # or your checkout directory (e.g. image-description)
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+python -m pip check
+python -c "import yaml, PIL, requests, image_description; print('Dependencies OK')"
+pytest -q
+```
+
+The **single installation command** is `python -m pip install -e ".[dev]"`.
+It installs the project, its required runtime dependencies (including PyYAML),
+the command-line entry points, and pytest. You do **not** need to hunt through
+this README or install individual Python modules by hand. No API credentials
+are needed to install or run offline tests.
+
+For normal use without pytest, run `python -m pip install -e .`.
+For a published distribution, replace `-e .` with its package installation
+command. To update an existing checkout, reactivate its virtual environment
+and rerun `python -m pip install -e ".[dev]"`.
+
+On Debian/Ubuntu, if `python3 -m venv` reports `ensurepip` missing,
+install `python3-venv` using your package manager. Image metadata embedding
+requires the **external** `exiftool` program; video rendering requires
+`ffmpeg` and `ffprobe`. These are not Python dependencies; install them
+only for the corresponding features (see Prerequisites below).
+
+If the installer cannot resolve the `galet` dependency from your configured
+package index, and you have a sibling Galet source checkout, use:
+
+```bash
+python -m pip install -e ../galet -e ".[dev]"
+```
+
+**Dependency source of truth:** `pyproject.toml`. The `requirements.txt`
+file is only a compatibility alias for installing this package; don't maintain
+a second, conflicting dependency list.
+
+---
+
 This project helps you generate rich, consistent metadata for your photographs using OpenAI vision models, and then export that metadata into formats you can reuse (JSON sidecars, Markdown/YAML exports, and Jekyll blog posts).
+
+## One-command media workflows (draft feature)
+
+For batch selection, storyboard-to-Reel rendering, social publishing,
+engagement processing, moving published sidecar/image groups and the
+**one-command top-four website promotion**, see
+[Media workflows](docs/media-workflows.md).
+After installation, run `media-workflow --help` for the new subcommands.
+Live publishing requires explicit `--approve`; previews do not publish.
+
+---
 
 ## What these tools do (overview)
 
@@ -154,14 +209,14 @@ From the project directory:
 cd ~/src/repos/image_description
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ../galet -e ".[dev]"
+python -m pip install -e ".[dev]"
 ```
 
 The `pyproject.toml` is the single source of runtime dependencies and CLI entry points.
-The single pip command installs both sibling repositories in editable mode and
-includes the `pytest` development extra. For a standard installation of
-`image_description` against an already available Galet package, use
-`pip install -e .`. Optional extras: `.[ngrok]` and `.[gemini]`.
+The command installs the project and all declared Python dependencies,
+including `pytest` and `PyYAML`. If you intentionally develop against a sibling
+Galet checkout, see the alternative command in **Install and verify** above.
+Optional extras: `.[ngrok]` and `.[gemini]`.
 `requirements.txt` remains only as a compatibility shortcut to `-e .`.
 
 ### 1.2 OpenAI credentials

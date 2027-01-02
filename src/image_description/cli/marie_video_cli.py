@@ -122,6 +122,8 @@ def main(argv=None):
                         help="Render motion at 2x resolution before downsampling (1 disables)")
     parser.add_argument("--movement", choices=["zoom", "zoom-out", "none"], default="zoom",
                         help="Gentle zoom in, zoom out, or static images")
+    parser.add_argument("--render-log", type=Path,
+                        help="Write verbose FFmpeg output to this file instead of the console")
     parser.add_argument("--storyboard", type=Path,
                         help="Optional storyboard JSON controlling image order and exclusions")
     parser.add_argument("--expected-images", type=int,
@@ -170,7 +172,18 @@ def main(argv=None):
     for photo in paths:
         print(f"  {photo.name}", flush=True)
     try:
-        subprocess.run(command, check=True)
+        if args.render_log is not None:
+            args.render_log.parent.mkdir(parents=True, exist_ok=True)
+            # Restrict logs to the invoking user; never follow a log symlink.
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(args.render_log, flags, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                subprocess.run(command, check=True, stdout=stream,
+                               stderr=subprocess.STDOUT)
+        else:
+            subprocess.run(command, check=True)
         actual = measured_duration(temporary)
         tolerance = max(0.3, 2 / args.fps)
         if not (duration - tolerance <= actual <= duration + tolerance):

@@ -12,7 +12,10 @@ dependencies = [
     "galet>=0.1.28",
     "openai>=3.0.0",
     "Pillow>=10.0.0",
+    "PyYAML>=6.0",
     "requests>=2.31.0",
+    "requests-oauthlib>=1.3.1",
+    "atproto>=0.0.60",
 ]
 
 [project.optional-dependencies]
@@ -37,6 +40,7 @@ marie-describe = "image_description.cli.marie_describe_cli:main"
 marie-rename = "image_description.cli.marie_rename_cli:main"
 marie-publish = "image_description.cli.marie_publish_cli:main"
 marie-video = "image_description.cli.marie_video_cli:main"
+media-workflow = "image_description.cli.media_workflow_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -57,8 +57,8 @@ Error handling:
 
 Caching (be nice to the platforms):
     Each publish_history entry's engagement object stores a scanned_at
-    timestamp. If that scan is less than SCAN_CACHE_DAYS old (default 1
-    day), the cached counts are reused and the platform is NOT contacted
+    timestamp. If that scan is less than SCAN_CACHE_HOURS old (default 12
+    hours), the cached counts are reused and the platform is NOT contacted
     again. Older posts with stored stats are then sampled independently per
     platform post: after 3 weeks, each eligible run has a 0.2 chance of
     refetching. Skips preserve counts and scanned_at. Missing stats or
@@ -99,7 +99,7 @@ REQUEST_DELAY = 0.5     # seconds to sleep between platform API calls
 FILE_DELAY = 10         # seconds to pause between sidecar files (live fetches)
 MAX_RETRIES = 3         # retries for rate-limit (429) responses
 RETRY_BASE_DELAY = 5    # seconds; doubles each retry (5, 10, 20)
-SCAN_CACHE_DAYS = 1     # reuse cached engagement younger than this
+SCAN_CACHE_HOURS = 12   # reuse per-platform engagement younger than this
 OLDER_THAN_WEEKS = 3
 OLDER_POST_PROBABILITY = 0.2
 
@@ -141,7 +141,7 @@ def make_engagement(
 
 
 def engagement_is_fresh(engagement: Any) -> bool:
-    """True if a stored engagement object was scanned less than a day ago.
+    """True if a platform's stored engagement was scanned in the last 12 hours.
 
     Anything missing, malformed, or with an unparsable timestamp is
     treated as stale (so it is refetched).
@@ -157,7 +157,8 @@ def engagement_is_fresh(engagement: Any) -> bool:
         return False
     if scanned.tzinfo is None:
         scanned = scanned.replace(tzinfo=timezone.utc)
-    return _now() - scanned < timedelta(days=SCAN_CACHE_DAYS)
+    age = _now() - scanned
+    return timedelta(0) <= age < timedelta(hours=SCAN_CACHE_HOURS)
 
 
 def skip_older_post(
@@ -515,7 +516,7 @@ def scan_sidecar(
 ) -> Dict[str, Any]:
     """Scan one sidecar: fetch engagement for each platform in publish_history.
 
-    Cached engagement scanned less than SCAN_CACHE_DAYS ago is reused and
+    Cached engagement scanned less than SCAN_CACHE_HOURS hours ago is reused and
     the platform is not contacted again. Older posts with stored stats are
     sampled independently using each entry's publication date. Refresh
     bypasses both caching and sampling.
@@ -543,7 +544,7 @@ def scan_sidecar(
 
         cached = entry.get("engagement")
         if not refresh and engagement_is_fresh(cached):
-            # Be nice: reuse data scanned less than a day ago.
+            # Per-platform freshness: reuse data scanned in the last 12 hours.
             score = int(cached.get("score", 0))
             total_score += score
             platform_rows.append(

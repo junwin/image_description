@@ -1,0 +1,32 @@
+name: Install and test
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+jobs:
+  clean-install:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install the documented development extras
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pip check
+      - name: Verify declared dependencies and CLI entry points
+        run: |
+          python -c "import yaml, PIL, requests, image_description; print('Dependencies OK')"
+          python -m image_description.cli.scan_notes_cli --help
+          python -m image_description.cli.gallery_promote_cli --help
+      - name: Run tests
+        run: python -m pytest -q
