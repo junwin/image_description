@@ -61,10 +61,81 @@ to an existing batch. Existing manifest files will not be replaced. Files
 and sidecars are validated on consumption. Symlinks, traversal and missing
 images are rejected. **Source files are referenced, not made immutable.**
 
-This selection format is intentionally separate from the
-`incoming/batch-...` Marie-Parie layout and from `storyboards/<batch>.json`.
-The existing Lucy storyboard editor continues to operate on the latter; a
-future adapter can bridge the formats when needed.
+### Dynamic candidate discovery
+
+A batch is the **canonical, immutable, ordered selection contract**,
+regardless of whether it is consumed by an editor, Reel, blog or publisher.
+Candidate discovery examines current sidecars once; it does **not**
+continuously update an existing batch when eligibility changes.
+
+```bash
+# All currently ready, not yet published to Mastodon:
+media-workflow batch-create --root /path/to/output \
+  --ready --unpublished --platform mastodon \
+  --output /path/to/batches/mastodon-ready.json
+
+# Up to 12 random candidates, repeatable with the same candidate pool/seed:
+media-workflow batch-create --root /path/to/output \
+  --ready --unpublished --platform mastodon \
+  --random 12 --seed 27 \
+  --output /path/to/batches/mastodon-sample.json
+
+# Random hashtag candidates for a possible blog or Reel:
+media-workflow batch-create --root /path/to/output \
+  --hashtag somerset --random 20 \
+  --output /path/to/batches/somerset-candidates.json
+```
+
+`--ready` requires `can_publish=true`. `--unpublished` excludes
+photographs with a valid publication record (both platform and post_id).
+Without `--platform`, the exclusion applies across **all** platforms;
+with `--platform` it excludes only publication to that destination.
+`--platform` requires `--unpublished`. Discovery also requires an
+existing, matching image and JSON sidecar; orphaned sidecars are skipped.
+Filtering can be combined with hashtag criteria. Random selection never
+samples with replacement and selects **up to** N candidates. A seed makes
+its order reproducible for an unchanged candidate pool. No publication,
+image changes or sidecar edits occur at batch creation.
+
+Candidate filters and random sampling cannot be combined with explicit
+`--image`, `--sidecar` or `--agent-selection` arguments. Use the
+revision step below for deliberate edits to an existing collection.
+
+### Canonical order and immutable revisions
+
+**The order of `images[]` is the sole authoritative order.** Consumers
+must not introduce secondary order fields, resort filenames or silently
+reinterpret selection order. To edit a batch, write a JSON array of
+root-relative image paths in the intended order, containing only images
+from the existing batch:
+
+```json
+["2026/photo-3.jpg", "2026/photo-1.jpg"]
+```
+
+Then create a **new** version-1 manifest:
+
+```bash
+media-workflow batch-revise \
+  --manifest /path/to/batches/candidates.json \
+  --selection /path/to/edited-order.json \
+  --output /path/to/batches/final.json
+media-workflow batch-show /path/to/batches/final.json
+```
+
+Revisions can reorder or exclude members, but cannot add outside images,
+duplicate entries, change sidecar references or replace an existing
+manifest. They include a `parent_batch` identifier for provenance, and
+the original remains unchanged. An empty revision is rejected. Consumers
+still validate referenced images and sidecar identities when reading.
+**This freezes selection, not the image files themselves**: metadata or
+publishing status can change after batch creation.
+
+At publication time, platform-specific readiness and `publish_history`
+must be rechecked for the frozen selection to prevent duplicates. This
+does not change batch membership or order. An editor should *consume* the
+canonical batch and output a revision selection; the core format does not
+depend on any named editor or presentation framework.
 
 ## E. Publish selected sidecars or refresh engagement
 
