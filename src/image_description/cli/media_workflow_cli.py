@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from image_description.media_selection import (
-    SelectionError, create_selection, read_selection,
+    SelectionError, create_selection, read_selection, revise_selection,
 )
 from image_description.workflow_log import WorkflowLog
 
@@ -99,10 +99,20 @@ def _process(args, log: WorkflowLog):
     if operation == "batch-create":
         selection = create_selection(
             args.root, args.output, images=args.image, sidecars=args.sidecar,
-            hashtags=args.hashtag, agent_selection=args.agent_selection)
+            hashtags=args.hashtag, agent_selection=args.agent_selection,
+            ready=args.ready, unpublished=args.unpublished,
+            platform=args.platform, random_count=args.random, seed=args.seed)
         count = len(selection["images"])
         log.event("completed", status="success", processed=count, written=1)
         return {"count": count, "batch": selection["id"],
+                "manifest": str(Path(args.output).resolve()), "written": 1}
+
+    if operation == "batch-revise":
+        revision = revise_selection(args.manifest, args.output, args.selection)
+        count = len(revision["images"])
+        log.event("completed", status="success", processed=count, written=1)
+        return {"count": count, "batch": revision["id"],
+                "parent_batch": revision["parent_batch"],
                 "manifest": str(Path(args.output).resolve()), "written": 1}
 
     if operation == "batch-show":
@@ -329,6 +339,25 @@ def main(argv=None):
     create.add_argument("--sidecar", action="append", default=[], help="Root-relative sidecar JSON")
     create.add_argument("--hashtag", action="append", default=[], help="Required hashtag")
     create.add_argument("--agent-selection", type=Path, help="JSON array of agent-selected relative images or pairs")
+    create.add_argument("--ready", action="store_true",
+                        help="Discover only sidecars with can_publish=true")
+    create.add_argument("--unpublished", action="store_true",
+                        help="Discover images lacking valid publication history (optionally per platform)")
+    create.add_argument("--platform", choices=["mastodon", "facebook", "bluesky", "pixelfed", "tumblr"],
+                        help="Check unpublished status on this platform (requires --unpublished)")
+    create.add_argument("--random", type=int,
+                        help="Sample up to N dynamic discovery candidates")
+    create.add_argument("--seed", type=int,
+                        help="Optional reproducible seed, requires --random")
+
+    revise = sub.add_parser("batch-revise",
+                            help="Create immutable ordered subset from a prior batch")
+    revise.add_argument("--manifest", required=True, type=Path,
+                        help="Existing canonical batch")
+    revise.add_argument("--selection", required=True, type=Path,
+                        help="JSON array of source-root-relative image paths in edited order")
+    revise.add_argument("--output", required=True, type=Path,
+                        help="New batch manifest; will never overwrite")
 
     show = sub.add_parser("batch-show", help="Validate and inspect frozen batch")
     show.add_argument("manifest", type=Path)
