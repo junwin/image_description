@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import tempfile
 import uuid
 from pathlib import Path
@@ -95,6 +96,9 @@ def create_selection(
     sidecars: list[str] | None = None,
     hashtags: list[str] | None = None,
     agent_selection: str | Path | None = None,
+    ready: bool = False, unpublished: bool = False,
+    platform: str | None = None, random_count: int | None = None,
+    seed: int | None = None,
 ) -> dict:
     """Freeze selected paths in order; never copy/move/edit source files."""
     root = Path(root).expanduser().resolve(strict=True)
@@ -103,6 +107,16 @@ def create_selection(
     destination = Path(destination).expanduser().absolute()
     if destination.exists():
         raise SelectionError("Selection manifest already exists; choose a new output path")
+    if platform and not unpublished:
+        raise SelectionError("--platform requires --unpublished")
+    if random_count is not None and random_count < 1:
+        raise SelectionError("--random must be positive")
+    if seed is not None and random_count is None:
+        raise SelectionError("--seed requires --random")
+    if (ready or unpublished or random_count is not None) and (
+        images or sidecars or agent_selection is not None
+    ):
+        raise SelectionError("Candidate filters cannot be combined with explicit selections")
     entries: list[dict] = []
     seen: set[str] = set()
 
@@ -139,27 +153,61 @@ def create_selection(
                 add(image, sc)
             else:
                 raise SelectionError("Agent selection entries must be image paths or image/sidecar pairs")
-    if hashtags:
-        wanted = {h.strip().casefold().lstrip("#") for h in hashtags if h.strip().lstrip("#")}
-        if not wanted:
+    # Dynamic discovery is evaluated only while creating the batch. Once
+    # written, the manifest's ordered images[] list is authoritative.
+    if hashtags or ready or unpublished:
+        wanted = {h.strip().casefold().lstrip("#")
+                  for h in hashtags or [] if h.strip().lstrip("#")}
+        if hashtags and not wanted:
             raise SelectionError("Empty hashtag query")
-        # Freeze the query result now rather than reevaluating on each use.
-        for sc in sorted(root.rglob("*.json")):
+        candidates = []
+        for sc in sorted(root.rglob("*.json"), key=lambda p: p.as_posix().casefold()):
             if sc.name.endswith(".social.json") or sc.is_symlink():
-                continue
-            if not sc.resolve().is_relative_to(root):
                 continue
             try:
                 safe_sc = _within(root, _rel(root, sc), suffixes={".json"})
                 metadata = _metadata(safe_sc)
-                if wanted.issubset(_tags(metadata)):
-                    add(_image_for_sidecar(root, safe_sc, metadata), safe_sc)
+                if wanted and not wanted.issubset(_tags(metadata)):
+                    continue
+                if ready and metadata.get("can_publish") is not True:
+                    continue
+                if unpublished:
+                    history = metadata.get("publish_history", [])
+                    if not isinstance(history, list):
+                        continue
+                    already = any(
+                        isinstance(event, dict)
+                        and str(event.get("platform") or "").strip()
+                        and str(event.get("post_id") or "").strip()
+                        and (platform is None or
+                             str(event["platform"]).casefold() == platform.casefold())
+                        for event in history
+                    )
+                    if already:
+                        continue
+                image = _image_for_sidecar(root, safe_sc, metadata)
+                candidates.append((image, safe_sc))
             except SelectionError:
+                # An unrelated or malformed sidecar cannot block discovery.
                 continue
+        if random_count is not None:
+            # Determinism comes from stable candidate enumeration and an
+            # optional seed; order of the sample is the canonical batch order.
+            candidates = random.Random(seed).sample(
+                candidates, min(random_count, len(candidates)))
+        for image, sc in candidates:
+            add(image, sc)
+    elif random_count is not None:
+        raise SelectionError("--random requires --ready, --unpublished, or --hashtag")
     if not entries:
         raise SelectionError("Selection contains no images")
     result = {"version": 1, "id": "batch-" + uuid.uuid4().hex[:12],
               "source_root": str(root), "images": entries}
+    _write_manifest(destination, result)
+    return result
+
+
+def _write_manifest(destination: Path, result: dict) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Atomic creation: never silently overwrite an existing selection.
     temp = None
@@ -174,6 +222,52 @@ def create_selection(
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
+
+
+def revise_selection(
+    manifest: str | Path, destination: str | Path,
+    selection: str | Path,
+) -> dict:
+    """Create a new canonical batch revision from ordered subset references.
+
+    The editing input is a JSON array of root-relative image path strings,
+    or {"image": "..."} objects. It cannot introduce new images, change
+    sidecar identity, or alter the source batch. An empty selection is
+    rejected; images[] order is the sole order definition.
+    """
+    source = Path(manifest).expanduser().resolve(strict=True)
+    root, original = read_selection(source)
+    allowed = {
+        _rel(root, image): {
+            "image": _rel(root, image),
+            "sidecar": _rel(root, sc) if sc is not None else None,
+        }
+        for image, sc in original
+    }
+    try:
+        chosen = json.loads(Path(selection).expanduser().read_text(encoding="utf-8"))
+    except (ValueError, OSError) as error:
+        raise SelectionError("Cannot read ordered revision selection") from error
+    if not isinstance(chosen, list) or not chosen:
+        raise SelectionError("Ordered revision selection must be a nonempty JSON array")
+    images = []
+    seen = set()
+    for item in chosen:
+        name = item if isinstance(item, str) else (
+            item.get("image") if isinstance(item, dict) and
+            set(item) == {"image"} else None)
+        if not isinstance(name, str) or name not in allowed:
+            raise SelectionError("Revision contains an image outside the source batch")
+        if name in seen:
+            raise SelectionError("Revision contains duplicate images")
+        seen.add(name)
+        images.append(dict(allowed[name]))
+    result = {
+        "version": 1, "id": "batch-" + uuid.uuid4().hex[:12],
+        "source_root": str(root), "images": images,
+        "parent_batch": json.loads(source.read_text(encoding="utf-8"))["id"],
+    }
+    _write_manifest(Path(destination).expanduser().absolute(), result)
     return result
 
 
